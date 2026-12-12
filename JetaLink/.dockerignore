@@ -1,0 +1,9 @@
+*
+!package*.json
+!src
+!build.mjs
+!tsconfig.json
+!requirements.txt
+!app.py
+!registry_client.py
+!migrations
