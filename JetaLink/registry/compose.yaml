@@ -1,0 +1,35 @@
+name: foundables
+services:
+  registry-api:
+    image: ghcr.io/compellio/dcap-web:latest
+    depends_on: [ ethereum ]
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      # The following configures the Registry API instance to use a local Hardhat Network
+      # Replace with your own target network when you deploy.
+      # WARNING: this account is publicly known: any funds sent to them on Mainnet or any other live network WILL BE LOST.
+      DCAP__PrivateKey: ${LOCAL_ANVIL_FIXTURE:?Run python start_registry.py}
+      DCAP__BlockchainUrl: http://ethereum:8545/
+      DCAP__BlockchainId: 31337
+      DCAP__UriPrefix: https://registry.example.com/
+      ASPNETCORE_ENVIRONMENT: Development
+    volumes:
+      - registry-data:/data
+
+  ethereum:
+    # Local Ethereum blockchain for testing (replace with live network when deploying)
+    image: ghcr.io/foundry-rs/foundry:stable
+    entrypoint: [ "anvil" ]
+    command: [ "--host", "0.0.0.0", "--state", "/state/anvil.json", "--preserve-historical-states" ]
+    stop_grace_period: 30s
+    user: root
+    ports:
+      - "127.0.0.1:8545:8545"
+    volumes:
+      - anvil-state:/state
+  
+volumes:
+  registry-data:
+  anvil-state:
+

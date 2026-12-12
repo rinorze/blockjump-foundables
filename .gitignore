@@ -1,0 +1,16 @@
+.research/
+node_modules/
+.venv/
+dist/
+*.sqlite*
+.env
+__pycache__/
+.pytest_cache/
+*.log
+*.webm
+*.tmp
+*.wav
+~$*
+/*-Prompt.md
+/BlockJump*.docx
+/BlockJump*.pdf
