@@ -1,248 +1,289 @@
-"""One synthetic case per rehearsal. Runs are isolated by Registry mode."""
-import calendar
-import json
-import logging
-import os
-import secrets
-import sqlite3
-from contextlib import contextmanager
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Literal
+"""JetaLink Reconcile. Run from this directory with one Uvicorn worker."""
 
-import httpx
-from fastapi import FastAPI, Header, HTTPException, Request
+import json
+import sqlite3
+from uuid import UUID
+from fastapi import FastAPI, Request, Response, Header, Depends
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from core import auth, models as m, service as svc, db as store
+from core.db import one, many, need, connect
 import registry_client as reg
 
-app = FastAPI(title="JetaLink | Foundables", version="1.0")
-mode = os.getenv("REGISTRY_MODE","demo")
-if mode not in ("live","demo"):
-    raise RuntimeError("Set REGISTRY_MODE to live or demo")
-db_path = os.getenv("DB_PATH","foundables.sqlite")
-code = os.getenv("PREVIEW_CODE","")
-roles = {"issue":"pension","renew":"pension","revoke":"pension","notify":"health",
-         "correct":"civil","confirm":"civil","maintain":"pension","review":"pension",
-         "support":"social","dismiss":"social","amend":"health","accept":"health",
-         "attest":"consular","reset":"admin"}
-tickets = {role:secrets.token_urlsafe(32) for role in set(roles.values())}
-log = logging.getLogger("uvicorn.error")
-
-
-def now():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def require(condition, message, status=409):
-    if not condition:
-        raise HTTPException(status,message)
-
-
-@contextmanager
-def transaction():
-    db = sqlite3.connect(db_path,timeout=40)
-    db.row_factory = sqlite3.Row
-    try:
-        with db:
-            db.execute("BEGIN IMMEDIATE")
-            yield db
-    finally:
-        db.close()
-
-
-with transaction() as conn:
-    conn.executescript(Path("migrations/001.sql").read_text())
-    if not conn.execute("SELECT 1 FROM runs WHERE mode=?",(mode,)).fetchone():
-        conn.execute("INSERT INTO runs(mode,created) VALUES(?,?)",(mode,now()))
+store.migrate()
+app = FastAPI(
+    title="JetaLink Reconcile",
+    version="2.0",
+    docs_url=None if store.ENV == "pilot" else "/docs",
+)
+app.add_middleware(
+    TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"]
+)
 
 
 @app.middleware("http")
-async def protect(request:Request,call_next):
-    if request.url.path.startswith("/api/"):
-        if code and not secrets.compare_digest(request.headers.get("x-preview","").encode(),code.encode()):
-            return JSONResponse({"detail":"Access code required"},401)
-        if request.method=="POST" and request.headers.get("content-type","").split(";")[0]!="application/json":
-            return JSONResponse({"detail":"JSON required"},415)
-    result=await call_next(request)
-    result.headers["Cache-Control"]="no-store"
-    result.headers["X-Content-Type-Options"]="nosniff"
-    result.headers["X-Frame-Options"]="DENY"
+async def policy(request: Request, call_next):
+    if request.method == "POST":
+        if (
+            request.headers.get("x-jetalink") != "1"
+            or request.headers.get("content-type", "").split(";")[0]
+            != "application/json"
+        ):
+            return JSONResponse({"detail": "invalid"}, 415)
+        size = request.headers.get("content-length", "")
+        if not size.isdecimal() or len(size) > 6 or int(size) > 64000:
+            return JSONResponse({"detail": "invalid"}, 413)
+    result = await call_next(request)
+    result.headers.update(
+        {
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'",
+            "Referrer-Policy": "no-referrer",
+        }
+    )
     return result
 
 
-def external(fn,*args):
-    try:
-        return fn(*args)
-    except (httpx.HTTPError,reg.RegistryError,ValueError,KeyError,TypeError) as exc:
-        log.warning("Registry check failed (%s)",type(exc).__name__)
-        raise HTTPException(503,"Registry or contract unavailable. Check diagnostics before retrying.") from exc
+@app.exception_handler(RequestValidationError)
+def invalid(request, exc):
+    # FastAPI's default validation response includes the submitted input.
+    return JSONResponse({"detail": "invalid"}, 422)
 
 
-class Session(BaseModel):
-    role: Literal["admin","health","pension","civil","social","consular"]
+@app.exception_handler(sqlite3.IntegrityError)
+def duplicate(request, exc):
+    return JSONResponse({"detail": "duplicate"}, 409)
 
 
-@app.post("/api/rehearsal")
-def rehearsal(data:Session):
-    """Explicit simulation only. All roles available to the presenter."""
-    return {"ticket":tickets[data.role]}
+def mutation(request: Request, idempotency_key: UUID = Header()):
+    with connect(True) as db:
+        u = auth.current(db, request)
+        db.execute("INSERT INTO requests VALUES(?,?)", (u["id"], str(idempotency_key)))
+        yield db, u
 
 
-def active(db):
-    return db.execute("SELECT max(id) FROM runs WHERE mode=?",(mode,)).fetchone()[0]
+@app.get("/api/health")
+def health():
+    with connect() as db:
+        return {
+            "mode": store.MODE,
+            "environment": store.ENV,
+            "ok": bool(one(db, "SELECT 1")),
+        }
 
 
-def rows(db,run):
-    return [dict(row)|{"record":json.loads(row["record"])} for row in
-            db.execute("SELECT * FROM events WHERE run=? ORDER BY id",(run,))]
+@app.get("/api/registry")
+def registry(request: Request):
+    auth.limit("status", request.client.host, 60)
+    return {
+        "mode": store.MODE,
+        **(svc.registry(reg.status) if store.MODE == "live" else {}),
+    }
 
 
-def life_status(life):
-    if not life:
-        return "missing"
-    if life["action"]=="revoke":
-        return "revoked"
-    return "expired" if life["record"]["until"]<=now() else "valid"
+@app.post("/api/login")
+def login(request: Request, response: Response, data: m.Credentials):
+    with connect(True) as db:
+        u = auth.login(db, request, response, data.handle, data.password)
+        svc.log(db, u, None, "signin")
+        return u
 
 
-def project(events):
-    index={e["action"]:e for e in events}
-    life=next((e for e in reversed(events) if e["action"] in ("issue","renew","revoke")),None)
-    status=life_status(life)
-    decision=index.get("correct") or index.get("confirm")
-    notice=index.get("notify")
-    todo=[]
-    if not life:
-        todo=["issue"]
-    elif not notice:
-        todo=["notify","renew","attest"]
-        if status!="revoked":
-            todo.append("revoke")
-        if "attest" in index:
-            todo.remove("attest")
-    elif not decision:
-        todo=["correct"]
-        if not notice["record"]["mismatch"]:
-            todo.append("confirm")
-    else:
-        actions=["maintain","dismiss","amend"] if "correct" in index else ["review","support","accept"]
-        todo=[a for a in actions if a not in index]
-    return dict(life=life,status=status,decision=decision,notice=notice,todo=todo)
+@app.post("/api/logout")
+def logout(request: Request, response: Response):
+    with connect(True) as db:
+        auth.logout(db, request, response)
+        return {"ok": True}
 
 
-def state(db):
-    run=active(db)
-    events=rows(db,run)
-    checks=[dict(row) for row in db.execute(
-        "SELECT event,checked,ok FROM checks JOIN events ON checks.event=events.id WHERE run=? ORDER BY checks.id DESC LIMIT 10",(run,))]
-    return dict(mode=mode,run=run,events=events,roles=roles,checks=checks,**project(events))
+@app.get("/api/work")
+def work(request: Request):
+    with connect() as db:
+        u = auth.current(db, request)
+        where, params = svc.visible(u)
+        cases = many(
+            db,
+            svc.CASE + " WHERE " + where + " ORDER BY c.updated DESC,c.id DESC",
+            *params,
+        )
+        ids = "SELECT c.id FROM cases c WHERE " + where
+        entries = many(
+            db, svc.ENTRY + " WHERE e.cid IN (" + ids + ") ORDER BY e.id DESC", *params
+        )
+        for e in entries:
+            e["record"] = json.loads(e["record"])
+            e["commitment"] = reg.digest(e["record"])
+        admin = u["role"] == "admin"
+        people = (
+            many(db, "SELECT * FROM people ORDER BY name")
+            if u["role"] in svc.CREATE
+            else []
+        )
+        orgs = (
+            many(db, "SELECT * FROM orgs ORDER BY name")
+            if u["role"] != "citizen"
+            else many(
+                db,
+                """SELECT DISTINCT o.* FROM orgs o JOIN assignments a ON a.org=o.id
+          JOIN cases c ON c.id=a.cid WHERE c.person=?""",
+                u["person"],
+            )
+        )
+        return dict(
+            user=u,
+            mode=store.MODE,
+            environment=store.ENV,
+            cases=cases,
+            entries=entries,
+            people=people,
+            orgs=orgs,
+            users=many(db, auth.MEMBER + " ORDER BY u.handle") if admin else [],
+            assignments=many(
+                db, "SELECT * FROM assignments WHERE cid IN (" + ids + ")", *params
+            ),
+            issues=many(
+                db,
+                "SELECT * FROM issues WHERE cid IN (" + ids + ") ORDER BY id DESC",
+                *params,
+            ),
+            reviews=many(
+                db,
+                """SELECT r.*,
+                (SELECT max(a.seen) FROM deliveries d JOIN alerts a ON a.id=d.alert
+                 WHERE d.review=r.id) AS delivered
+                FROM reviews r WHERE r.cid IN ("""
+                + ids
+                + ") ORDER BY r.id DESC",
+                *params,
+            ),
+            alerts=many(
+                db,
+                "SELECT * FROM alerts WHERE user=? ORDER BY id DESC LIMIT 100",
+                u["id"],
+            ),
+            checks=many(
+                db,
+                """SELECT v.*,a.org,o.role,o.name FROM validations v JOIN users a ON a.id=v.actor JOIN orgs o ON o.id=a.org
+                        JOIN entries e ON e.id=v.entry WHERE e.cid IN ("""
+                + ids
+                + ") ORDER BY v.id DESC",
+                *params,
+            ),
+            activity=many(
+                db,
+                """SELECT a.*,o.name,doc.sha256 FROM activity a JOIN orgs o ON a.org=o.id
+                          LEFT JOIN documents doc ON doc.activity=a.id
+                          WHERE (a.internal=0 OR a.org=?) AND a.cid IN ("""
+                + ids
+                + ") ORDER BY a.id DESC",
+                u["org"],
+                *params,
+            ),
+        )
 
 
-@app.get("/api/state")
-def get_state():
-    with transaction() as db:
-        return state(db)
+@app.post("/api/people")
+def person(data: m.Person, ctx=Depends(mutation)):
+    db, u = ctx
+    need(u["role"] in svc.CREATE)
+    pid = svc.person(db, data)
+    svc.log(db, u, None, "person", str(pid))
+    return {"id": pid}
 
 
-class Action(BaseModel):
-    model_config=ConfigDict(extra="forbid")
-    run:int=Field(gt=0)
-    revision:int=Field(ge=0)
-    action:str=Field(max_length=12)
-    reference:Literal["KS-041","KS-014"]="KS-014"
-    channel:Literal["office","mobile"]="mobile"
-    reviewed:bool=False
-    translation:bool=False
+@app.post("/api/orgs")
+def org(data: m.Organisation, ctx=Depends(mutation)):
+    db, u = ctx
+    need(u["role"] == "admin")
+    row = db.execute(
+        "INSERT INTO orgs(name,role) VALUES(?,?)", (data.name, data.role)
+    ).lastrowid
+    svc.log(db, u, None, "org", str(row))
+    return {"id": row}
 
 
-@app.post("/api/action")
-def act(data:Action,authorization:str=Header(default="")):
-    action=data.action
-    require(action in roles,"Unknown action",422)
-    role=roles[action]
-    require(secrets.compare_digest(authorization.encode(),("Bearer "+tickets[role]).encode()),"Wrong role",403)
-    with transaction() as db:
-        s=state(db)
-        require((data.run,data.revision)==(s["run"],len(s["events"])),"Stale case. Refresh first.")
-        if action=="reset":
-            db.execute("INSERT INTO runs(mode,created) VALUES(?,?)",(mode,now()))
-            return state(db)
-        require(action in s["todo"],"Decision blocked or already recorded")
-        if role=="civil":
-            require(data.reviewed,"Review both sources first",422)
-        if action=="attest":
-            require(data.translation,"Translation evidence required",422)
-
-        prior=None
-        links=[]
-        details={}
-        if action in ("renew","revoke"):
-            prior=s["life"]
-        if role=="civil":
-            prior=s["notice"]
-        if prior:
-            links.append(prior)
-        if action in ("notify","attest") or role=="civil":
-            links.append(s["life"])
-        if s["decision"]:
-            links.append(s["decision"])
-
-        stamp=now()
-        if action in ("issue","renew"):
-            t=datetime.fromisoformat(stamp)
-            year=t.year+(t.month+5)//12
-            month=(t.month+5)%12+1
-            until=t.replace(year=year,month=month,day=min(t.day,calendar.monthrange(year,month)[1]))
-            details=dict(channel=data.channel,until=until.isoformat(),scheme="basic")
-        if action=="notify":
-            details=dict(reference=data.reference,mismatch=data.reference!="KS-041",lifeAtNotice=s["status"])
-        if role=="civil":
-            details=dict(reviewed=True,basis="source correction" if action=="correct" else "civil register extract")
-        if action=="attest":
-            details=dict(translation=True,jurisdiction="CH",issuer="Alpine Desk (fictional)",recognition="pending")
-
-        record=dict(action=action,role=role,run=data.run,subject="KS-041",time=stamp,
-                    version=prior["version"]+1 if prior else 1,salt=secrets.token_hex(32),
-                    links=[{k:e[k] for k in ("tar","version","checksum")} for e in links],**details)
-        result=external(reg.anchor,mode=="live",record,prior["tar"] if prior else None)
-        db.execute("INSERT INTO events(run,action,tar,version,checksum,record) VALUES(?,?,?,?,?,?)",
-                   (data.run,action,result["id"],record["version"],result["checksum"].lower(),json.dumps(record)))
-        log.info("Saved run %d revision %d in %s mode",data.run,data.revision+1,mode)
-        return state(db)
+@app.post("/api/users")
+def user(data: m.Member, ctx=Depends(mutation)):
+    db, u = ctx
+    need(u["role"] == "admin")
+    uid = svc.member(db, data)
+    svc.log(db, u, None, "member", str(uid))
+    return {"id": uid}
 
 
-class Presentation(BaseModel):
-    event:int=Field(gt=0)
-    record:dict
+@app.post("/api/access")
+def access(data: m.Access, ctx=Depends(mutation)):
+    db, u = ctx
+    need(u["role"] == "admin" and u["id"] != data.user)
+    need(
+        db.execute(
+            "UPDATE users SET enabled=? WHERE id=?", (data.enabled, data.user)
+        ).rowcount,
+        "missing",
+        404,
+    )
+    db.execute("DELETE FROM sessions WHERE user=?", (data.user,))
+    svc.log(db, u, None, "enable" if data.enabled else "disable", str(data.user))
+    return {"ok": True}
+
+
+@app.post("/api/cases")
+def create(data: m.NewCase, ctx=Depends(mutation)):
+    return {"id": svc.create(*ctx, data)}
+
+
+@app.post("/api/cases/{cid}")
+def change(cid: int, data: m.Change, ctx=Depends(mutation)):
+    svc.change(*ctx, cid, data)
+    return {"ok": True}
+
+
+@app.post("/api/seen")
+def seen(ctx=Depends(mutation)):
+    db, u = ctx
+    db.execute("UPDATE alerts SET seen=1 WHERE user=?", (u["id"],))
+    return {"ok": True}
 
 
 @app.post("/api/verify")
-def verify(data:Presentation):
-    with transaction() as db:
-        row=db.execute("SELECT events.* FROM events JOIN runs ON runs.id=events.run WHERE events.id=? AND mode=?",
-                       (data.event,mode)).fetchone()
-        require(row,"Unknown evidence",404)
-        tar,v=row["tar"],row["version"]
-        try:
-            computed=reg.digest(reg.payload(data.record))
-        except (ValueError,RecursionError) as exc:
-            raise HTTPException(422,"Invalid canonical data") from exc
-        if mode=="live":
-            proof=external(reg.verify,tar,v,data.record)
-        else:
-            latest=db.execute("SELECT max(version) FROM events WHERE tar=?",(tar,)).fetchone()[0]
-            proof=dict(ok=computed==row["checksum"],computed=computed,registry=row["checksum"],
-                       contract=None,latest=latest,tar=tar,version=v)
-        proof["ok"]=proof["ok"] and computed==row["checksum"]
-        db.execute("INSERT INTO checks(event,checked,ok) VALUES(?,?,?)",(data.event,now(),proof["ok"]))
-        return dict(mode=mode,**proof)
+def verify(data: m.Check, ctx=Depends(mutation)):
+    return svc.verify(*ctx, data.entry, data.record)
 
 
-@app.get("/api/diagnostics")
-def diagnostics():
-    return {"mode":mode,**(external(reg.status) if mode=="live" else {})}
+@app.post("/api/public")
+def public(data: m.PublicCheck, request: Request):
+    """No database lookup and no subject attributes. Verify a blinded receipt."""
+    auth.limit("public", request.client.host, 24)
+    need(store.MODE == "live", "simulation", 409)
+    need(reg.ADDRESS.fullmatch(data.tar), "invalid", 422)
+    return svc.registry(
+        reg.verify_payload,
+        data.tar,
+        data.version,
+        {"format": "JetaLink/1", "commitment": data.commitment},
+    )
 
 
-app.mount("/",StaticFiles(directory="dist",html=True,check_dir=False),name="web")
+@app.get("/api/example")
+def example():
+    # Explicitly opted-in, blinded synthetic pair only. Never expose pilot activity.
+    if store.ENV != "local" or store.MODE != "live":
+        return []
+    with connect() as db:
+        return [
+            dict(
+                tar=e["tar"],
+                version=e["version"],
+                commitment=reg.digest(json.loads(e["record"])),
+            )
+            for e in many(
+                db,
+                "SELECT * FROM entries WHERE id IN (SELECT entry FROM examples) ORDER BY version",
+            )
+        ]
+
+
+app.mount("/", StaticFiles(directory="dist", html=True, check_dir=False), name="web")

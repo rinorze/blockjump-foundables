@@ -9,9 +9,11 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && useradd -m presenter && mkdir /data && chown presenter /data
-COPY app.py registry_client.py ./
+COPY app.py seed.py registry_client.py ./
+COPY core core
 COPY migrations migrations
 COPY --from=web /app/dist dist
-ENV DB_PATH=/data/jetalink.sqlite REGISTRY_MODE=demo
+RUN ln -s /data/.local /app/.local && mkdir /data/.local && chown presenter /data/.local
+ENV APP_ENV=local DB_PATH=/data/reconcile-demo.sqlite REGISTRY_MODE=demo PYTHONDONTWRITEBYTECODE=1
 USER presenter
-CMD ["sh","-c","exec python -m uvicorn app:app --host 0.0.0.0 --port ${PORT:-8126}"]
+CMD ["sh","-c","python seed.py && exec python -m uvicorn app:app --host 0.0.0.0 --port ${PORT:-8126}"]

@@ -14,3 +14,9 @@ __pycache__/
 /*-Prompt.md
 /BlockJump*.docx
 /BlockJump*.pdf
+
+.local/
+*.sqlite3*
+*.db*
+*.bak
+.runtime/

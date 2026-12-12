@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS documents(
+    activity INTEGER PRIMARY KEY REFERENCES activity,
+    sha256 TEXT NOT NULL CHECK(length(sha256)=64)
+);

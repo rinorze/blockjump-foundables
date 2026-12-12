@@ -1,130 +1,283 @@
-import json
 import os
+import secrets
+import uuid
 import pytest
 from fastapi.testclient import TestClient
+from core import db, service
+from core.models import Member, Person
 import app
 import registry_client as reg
 
 
 @pytest.fixture()
-def api(tmp_path,monkeypatch):
-    monkeypatch.setattr(app,"db_path",str(tmp_path/"test.sqlite"))
-    monkeypatch.setattr(app,"code","")
-    monkeypatch.setattr(app,"mode","demo")
-    with app.transaction() as db:
-        db.executescript(app.Path("migrations/001.sql").read_text())
-        db.execute("INSERT INTO runs(mode,created) VALUES('demo',?)",(app.now(),))
-    with TestClient(app.app) as client:
-        yield client
+def env(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "PATH", str(tmp_path / "pilot.sqlite"))
+    monkeypatch.setattr(db, "ENV", "test")
+    monkeypatch.setattr(db, "MODE", "demo")
+    db.migrate()
+    return bootstrap()
 
 
-def state(api):
-    return api.get("/api/state").json()
+def bootstrap():
+    users = {}
+    with db.connect(True) as c:
+        pid = service.person(c, Person(name="Fictional Person", town="Prizren"))
+        for role in [
+            "admin",
+            "social",
+            "pension",
+            "health",
+            "civil",
+            "citizen",
+            "verifier",
+            "consular",
+        ]:
+            oid = c.execute(
+                "INSERT INTO orgs(name,role) VALUES(?,?)", (role, role)
+            ).lastrowid
+            pw = secrets.token_urlsafe()
+            service.member(
+                c,
+                Member(
+                    org=oid,
+                    handle=role,
+                    password=pw,
+                    person=pid if role == "citizen" else None,
+                ),
+            )
+            users[role] = (oid, pw)
+    return users
 
 
-def act(api,action,status=200,actor=None,**params):
-    s=state(api)
-    token=api.post("/api/rehearsal",json={"role":actor or s["roles"][action]}).json()["ticket"]
-    data=dict(run=s["run"],revision=len(s["events"]),action=action)|params
-    res=api.post("/api/action",json=data,headers={"Authorization":"Bearer "+token})
-    assert res.status_code==status,res.text
-    return res.json()
+def client(env, role):
+    c = TestClient(app.app, headers={"X-JetaLink": "1"})
+    assert (
+        c.post(
+            "/api/login", json={"handle": role, "password": env[role][1]}
+        ).status_code
+        == 200
+    )
+    return c
 
 
-def verify(api,e,modified=False):
-    record=e["record"].copy()
-    if modified:
-        record["subject"]="KS-014"
-    res=api.post("/api/verify",json=dict(event=e["id"],record=record))
-    assert res.status_code==200,res.text
-    value=res.json()
-    assert value["ok"] is not modified
-    assert bool(value["contract"])==(app.mode=="live")
-    return value
+def post(c, path, data, status=200, key=None):
+    r = c.post(
+        "/api/" + path, headers={"Idempotency-Key": key or str(uuid.uuid4())}, json=data
+    )
+    assert r.status_code == status, (path, r.text)
+    return r.json()
 
 
-def scenario(api):
-    act(api,"issue",403,actor="social")
-    life=act(api,"issue")["life"]
-    act(api,"issue",409)
-    act(api,"attest",422)
-    act(api,"attest",translation=True)
-    s=act(api,"notify")
-    assert s["notice"]["record"]["mismatch"] and s["status"]=="valid"
-    act(api,"confirm",409,reviewed=True)
-    act(api,"review",409)
-    act(api,"correct",422)
-    s=act(api,"correct",reviewed=True)
-    assert s["decision"]["tar"]==s["notice"]["tar"]
-    assert s["decision"]["version"]==2
-    act(api,"maintain")
-    act(api,"maintain",409)
-    act(api,"dismiss")
-    assert act(api,"amend")["todo"]==[]
-    evidence=[verify(api,e) for e in state(api)["events"]]
-    assert evidence[2]["latest"]==2
-    evidence.append(verify(api,s["decision"],True))
-    assert len(state(TestClient(app.app))["events"])==7
-    assert not act(api,"reset")["events"]
-    verify(api,life)
-    return evidence
+def work(c):
+    return c.get("/api/work").json()
 
 
-def test_demo(api):
-    scenario(api)
+def create(env, c, person=1):
+    return post(
+        c,
+        "cases",
+        dict(
+            person=person,
+            title="Test case",
+            owner=env["civil"][0],
+            priority="urgent",
+            assigned=[env[r][0] for r in ["health", "social", "pension"]],
+        ),
+    )["id"]
 
 
-@pytest.mark.skipif(os.getenv("TEST_LIVE")!="1",reason="requires local Docker stack")
-def test_live(api,monkeypatch):
-    monkeypatch.setattr(app,"mode","live")
-    with app.transaction() as db:
-        db.execute("INSERT INTO runs(mode,created) VALUES('live',?)",(app.now(),))
-    evidence=scenario(api)
-    app.Path("docs/registry-run.json").write_text(json.dumps(evidence,indent=2))
+def change(c, cid, a, status=200, **p):
+    rev = next(x["revision"] for x in work(c)["cases"] if x["id"] == cid)
+    return post(
+        c,
+        f"cases/{cid}",
+        dict(action=a, body="Fictional supporting details", revision=rev) | p,
+        status,
+    )
 
 
-def test_expiry_and_revocation(api,monkeypatch):
-    monkeypatch.setattr(app,"now",lambda:"2026-08-31T11:00:00+00:00")
-    s=act(api,"issue")
-    assert s["life"]["record"]["until"].startswith("2027-02-28")
-    monkeypatch.setattr(app,"now",lambda:"2027-03-01T11:00:00+00:00")
-    assert state(api)["status"]=="expired"
-    s=act(api,"renew")
-    assert s["status"]=="valid"
-    assert act(api,"revoke")["status"]=="revoked"
-    assert verify(api,s["life"])["latest"]==3
-    act(api,"revoke",409)
+def verify(c, e, bad=False):
+    result = post(
+        c,
+        "verify",
+        dict(entry=e["id"], record=e["record"] | ({"body": "changed"} if bad else {})),
+    )
+    assert result["ok"] is not bad
+    assert bool(result["contract"]) == (db.MODE == "live")
+    return result
 
 
-def test_confirmation(api):
-    act(api,"issue")
-    act(api,"notify",reference="KS-041")
-    act(api,"confirm",reviewed=True)
-    act(api,"maintain",409)
-    act(api,"support")
-    act(api,"review")
-    assert not act(api,"accept")["todo"]
+def scenario(env):
+    civil, social, pension, health, cit, verifier = [
+        client(env, r)
+        for r in ("civil", "social", "pension", "health", "citizen", "verifier")
+    ]
+    pid = post(civil, "people", dict(name="Synthetic Subject", town="Pejë"))["id"]
+    cid = create(env, civil, pid)
+    assert not work(cit)["cases"]
+    assert not work(verifier)["cases"]
+    change(civil, cid, "share", org=env["verifier"][0])
+    change(pension, cid, "issue", kind="life", expires="2031-05-09")
+    old = work(verifier)["entries"][0]
+    verify(verifier, old)
+    change(
+        verifier,
+        cid,
+        "correct",
+        403,
+        target=old["id"],
+        confirm=True,
+        expires="2032-05-09",
+    )
+    change(civil, cid, "issue", kind="residence")
+    other = work(social)["entries"][0]
+    for c, e in [(social, old), (pension, old), (social, other)]:
+        change(c, cid, "decide", 409, target=e["id"], outcome="retain")
+        verify(c, e)
+        change(c, cid, "decide", target=e["id"], outcome="retain")
+    change(health, cid, "issue", kind="notice", ref="INCORRECT", related=old["id"])
+    issue = work(civil)["issues"][0]
+    assert issue["kind"] == "mismatch"
+    change(civil, cid, "dismiss", issue=issue["id"], confirm=True)
+    change(
+        pension, cid, "correct", target=old["id"], expires="2032-05-09", confirm=True
+    )
+    new = work(pension)["entries"][0]
+    assert old["tar"] == new["tar"] and new["version"] == 2
+    tasks = work(civil)["reviews"]
+    assert len(tasks) == 2 and all(x["source"] == old["id"] for x in tasks)
+    change(civil, cid, "resolve", 409)
+    change(social, cid, "decide", 409, target=old["id"], outcome="retain")
+    for c in [pension, social]:
+        task = next(x["id"] for x in tasks if x["org"] == work(c)["user"]["org"])
+        change(health, cid, "ack", 403, review=task)
+        change(c, cid, "ack", 409, review=task)
+        verify(c, new)
+        change(c, cid, "decide", 409, target=new["id"], outcome="retain")
+        row = next(x for x in work(c)["reviews"] if x["id"] == task)
+        assert row["delivered"] == 0
+        post(c, "seen", {})
+        assert (
+            next(x for x in work(civil)["reviews"] if x["id"] == task)["delivered"] == 1
+        )
+        change(c, cid, "reassess", 409, review=task, outcome="refer")
+        change(c, cid, "ack", review=task)
+        change(c, cid, "ack", 409, review=task)
+        change(c, cid, "reassess", review=task, outcome="refer")
+    change(civil, cid, "resolve")
+    change(civil, cid, "archive")
+    assert verify(verifier, old)["latest"] == 2
+    verify(verifier, new, True)
+    if db.MODE == "live":
+        proof = dict(tar=old["tar"], version=1, commitment=reg.digest(old["record"]))
+        anon = TestClient(app.app, headers={"X-JetaLink": "1"})
+        assert post(anon, "public", proof)["ok"]
+        assert not post(anon, "public", proof | {"commitment": "0x" + "0" * 64})["ok"]
+    db.migrate()
+    assert work(client(env, "civil"))["cases"][0]["state"] == "archived"
 
 
-def test_unavailable(api,monkeypatch):
-    monkeypatch.setattr(reg,"RPC","http://127.0.0.1:1")
-    monkeypatch.setattr(app,"mode","live")
-    with app.transaction() as db:
-        db.execute("INSERT INTO runs(mode,created) VALUES('live',?)",(app.now(),))
-    act(api,"issue",503)
-    assert not state(api)["events"]
+def test_workflow(env):
+    scenario(env)
 
 
-def test_guard(api,monkeypatch):
-    assert api.post("/api/action",json={}).status_code==422
-    assert api.post("/api/action",json=dict(action="issue",run=1,revision=0)).status_code==403
-    act(api,"issue",409,revision=1)
-    act(api,"issue",422,reference="unknown")
-    monkeypatch.setattr(app,"code","demo-test")
-    assert api.get("/api/state").status_code==401
+@pytest.mark.skipif(os.getenv("TEST_LIVE") != "1", reason="requires local Compellio")
+def test_dcap(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "PATH", str(tmp_path / "live.sqlite"))
+    monkeypatch.setattr(db, "ENV", "test")
+    monkeypatch.setattr(db, "MODE", "live")
+    db.migrate()
+    scenario(bootstrap())
 
 
-def test_canonical():
-    assert reg.digest({"b":2,"a":1})==reg.digest({"a":1,"b":2})
-    assert set(reg.payload({"name":"private"}))=={"format","commitment"}
+def test_guards(env):
+    c = client(env, "civil")
+    cid = create(env, c)
+    key = str(uuid.uuid4())
+    post(c, "people", {"name": "Demo Test", "town": "Test"}, key=key)
+    post(c, "people", {"name": "Demo Test", "town": "Test"}, 409, key)
+    change(c, cid, "note")
+    change(c, cid, "priority", 409, revision=0, priority="urgent")
+    cit = client(env, "citizen")
+    assert not any(x["internal"] for x in work(cit)["activity"])
+    change(cit, cid, "appeal")
+    change(cit, cid, "issue", 403, kind="life")
+    assert c.post("/api/logout", json={}).status_code == 200
+    assert c.get("/api/work").status_code == 401
+    assert TestClient(app.app).get("/api/work").status_code == 401
+    assert TestClient(app.app).post("/api/login", json={}).status_code == 415
 
+
+def test_expiry_renew_revoke(env):
+    c = client(env, "civil")
+    cid = create(env, c)
+    change(c, cid, "issue", 422, kind="residence", expires="2000-01-01")
+    change(c, cid, "issue", kind="residence", expires="2030-05-02")
+    old = work(c)["entries"][0]
+    change(c, cid, "renew", target=old["id"], confirm=True, expires="2031-01-01")
+    change(c, cid, "revoke", target=work(c)["entries"][0]["id"], confirm=True)
+    assert not service.valid(work(c)["entries"][0])
+    assert verify(c, old)["latest"] == 3
+
+
+def test_down(env, monkeypatch):
+    c = client(env, "civil")
+    cid = create(env, c)
+    monkeypatch.setattr(db, "MODE", "live")
+    monkeypatch.setattr(reg, "RPC", "http://127.0.0.1:1")
+    change(c, cid, "issue", 503, kind="residence")
+    assert not work(c)["entries"]
+
+
+def test_resident_requests(env):
+    civil, resident = [client(env, r) for r in ("civil", "citizen")]
+    cid = create(env, civil)
+    assert len(work(resident)["orgs"]) == 4
+    change(civil, cid, "issue", kind="residence")
+    source = work(resident)["entries"][0]["id"]
+    change(resident, cid, "request", target=source)
+    request = work(civil)["issues"][0]["id"]
+    change(resident, cid, "appeal", target=source)
+    change(resident, cid, "evidence", body="A corrected fictional document")
+    change(resident, cid, "note", 403)
+    change(civil, cid, "correct", target=source, confirm=True, issue=request)
+    appeal, resolved = work(resident)["issues"]
+    assert not appeal["resolved"] and resolved["resolved"]
+    change(civil, cid, "resolve", 409)
+    change(civil, cid, "dismiss", issue=appeal["id"], confirm=True)
+    change(civil, cid, "resolve")
+    change(civil, cid, "archive")
+    change(resident, cid, "appeal")
+    assert work(civil)["cases"][0]["state"] == "disputed"
+
+
+def test_source_scope(env):
+    civil, resident = [client(env, r) for r in ("civil", "citizen")]
+    cid = create(env, civil)
+    other = create(env, civil)
+    change(resident, cid, "evidence", sha256="a" * 64)
+    evidence = work(civil)["activity"][0]
+    change(civil, other, "issue", 404, kind="civil", evidence=evidence["id"])
+    change(civil, cid, "issue", kind="civil", evidence=evidence["id"])
+    row = work(resident)["entries"][0]
+    assert row["record"]["evidence"]["sha256"] == "a" * 64
+    assert "sha256" not in str(reg.payload(row["record"]))
+    row["record"]["evidence"]["body"] = "edited"
+    assert not post(resident, "verify", dict(entry=row["id"], record=row["record"]))[
+        "ok"
+    ]
+
+
+def test_error_privacy(env):
+    c = TestClient(app.app, headers={"X-JetaLink": "1"})
+    pw = secrets.token_urlsafe(180)
+    r = c.post("/api/login", json={"handle": "civil", "password": pw})
+    assert r.status_code == 422 and pw not in r.text
+
+
+def test_membership(env):
+    c = client(env, "admin")
+    worker = client(env, "health")
+    post(c, "access", {"user": work(worker)["user"]["id"], "enabled": False})
+    assert worker.get("/api/work").status_code == 401
+    post(c, "access", {"user": work(c)["user"]["id"], "enabled": False}, 403)

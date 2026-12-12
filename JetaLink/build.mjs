@@ -9,6 +9,7 @@ await build({
   legalComments: "external",
 });
 copyFileSync("src/index.html", "dist/index.html");
+copyFileSync("src/mark.svg", "dist/mark.svg");
 copyFileSync(
   "node_modules/@fontsource-variable/manrope/LICENSE",
   "dist/Manrope-LICENSE.txt",
