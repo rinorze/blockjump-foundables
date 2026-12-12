@@ -232,6 +232,7 @@ def certificate(db, u, c, d):
             related["kind"] in {"life", "residence", "civil", "foreign"}
             and latest(db, related)
             and valid(related)
+            and not related["record"].get("mismatch")
             and (not prior or related["tar"] != prior["tar"]),
             "stale",
             409,
@@ -417,7 +418,7 @@ def change(db, u, cid, d: Change):
     role = u["role"]
     manager = role == "admin" or u["org"] == c["owner"]
     need(
-        c["state"] != "archived" or a in {"reopen", "appeal", "request"},
+        c["state"] != "archived" or a in {"reopen", "appeal", "request", "unshare"},
         "archived",
         409,
     )
@@ -427,6 +428,7 @@ def change(db, u, cid, d: Change):
         in {
             "reopen",
             "archive",
+            "unshare",
             "appeal",
             "request",
             "correct",
@@ -438,9 +440,26 @@ def change(db, u, cid, d: Change):
         409,
     )
     state = c["state"]
-    if a in {"assign", "share", "priority", "archive", "reopen", "resolve"}:
+    if a in {"assign", "share", "unshare", "priority", "archive", "reopen", "resolve"}:
         need(manager)
-        if a in {"assign", "share"}:
+        if a == "unshare":
+            need(
+                one(db, "SELECT id FROM orgs WHERE id=? AND role='verifier'", d.org),
+                "institution",
+                422,
+            )
+            need(
+                db.execute(
+                    "DELETE FROM assignments WHERE cid=? AND org=?", (cid, d.org)
+                ).rowcount,
+                "stale",
+                409,
+            )
+            db.execute(
+                "DELETE FROM alerts WHERE cid=? AND user IN (SELECT id FROM users WHERE org=?)",
+                (cid, d.org),
+            )
+        elif a in {"assign", "share"}:
             if a == "assign":
                 institution(db, d.org)
             else:

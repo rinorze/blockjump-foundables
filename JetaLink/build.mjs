@@ -8,6 +8,7 @@ await build({
   loader: { ".woff2": "file" },
   legalComments: "external",
 });
+copyFileSync("node_modules/@fontsource-variable/source-serif-4/LICENSE","dist/SourceSerif-LICENSE.txt");
 copyFileSync("src/index.html", "dist/index.html");
 copyFileSync("src/mark.svg", "dist/mark.svg");
 copyFileSync(

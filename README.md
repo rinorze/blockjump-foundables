@@ -6,6 +6,21 @@ When a public office corrects a certificate, which decisions depended on the old
 
 [Opportunity research](JetaLink/docs/Opportunity.md) · [Workspace](JetaLink/review/desk.png) · [Dependencies](JetaLink/review/graph1440.png) · [Resident portal](JetaLink/review/resident.png) · [Correction across offices](JetaLink/review/impact.png)
 
+[Functional audit and design decisions](JetaLink/docs/Functional-audit.md) · [Decision impact](JetaLink/review/screen-impact1440.png) · [Version comparison](JetaLink/review/screen-compare1440.png) · [Analytics](JetaLink/review/screen-insights1440.png)
+
+## Review the new workspace
+
+Sign in as `civil` and choose **Inspect** in Decision impact. Select either office, open **Compare versions**, then choose **Changes only**. Search across your authorized cases with Ctrl K. In **Reconciliation**, filter by review stage or office. In **Analytics**, select a verification day or filter institutional responses by office. The language dropdown offers English and Shqip.
+
+The reviewed local preview has one additional fictional case created with `practice.py`. To add the same example to a fresh local seed, run the following from JetaLink after starting the Registry. The script backs up SQLite and uses the ordinary application services. It preserves prior files and skips an existing exercise with the same title.
+
+```powershell
+$env:REGISTRY_MODE='live'
+.venv\Scripts\python.exe practice.py
+```
+
+Open **Proof of life · amended visit record**. Two decisions cited the previous version. Family Services has a receipt. Pension Services has a pending review. A residence-based decision remains outside the review. The case can be continued using the social and pension accounts.
+
 ## Run locally
 
 Use PowerShell with Python 3.12, Node.js 22 and npm. Live mode also requires Docker Desktop with Linux containers. Run the following from the repository root on first use.

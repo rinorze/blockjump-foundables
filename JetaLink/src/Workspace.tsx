@@ -1,13 +1,19 @@
+import {
+  Analytics,
+  Compare,
+  Overview,
+  Trace,
+  Queue,
+  ResidentIntro,
+} from "./Impact";
 import { useState } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
   Bell,
-  Check,
   CheckCheck,
   ChevronLeft,
   ChevronRight,
-  ClipboardList,
   FileCheck2,
   FolderOpen,
   GitBranch,
@@ -15,9 +21,6 @@ import {
   ShieldCheck,
   Users,
   Plus,
-  Clock3,
-  CheckCircle2,
-  TriangleAlert,
   Landmark,
 } from "lucide-react";
 import {
@@ -25,7 +28,6 @@ import {
   canCreate,
   types,
   permissions,
-  staff,
   active,
   status,
   api,
@@ -35,10 +37,10 @@ import {
   type Case,
   type Entry,
 } from "./model";
-import { Item, Tag, Task, FilePage, RecordPage } from "./Records";
+import { Item, Tag, FilePage, RecordPage } from "./Records";
 
 function Cases({ rows }: { rows: Case[] }) {
-  const { t, w, data: d } = useApp();
+  const { t, w } = useApp();
   return (
     <div className="table">
       <div className="tr head">
@@ -72,24 +74,18 @@ export function Workspace({ page, id }: { page: string; id: number }) {
     [filter, select] = useState(() =>
       page === "cases" ? location.hash.split("/")[1] || "" : "",
     ),
+    [secondary, narrow] = useState(""),
     [sort, order] = useState("updated"),
     [offset, step] = useState(0);
   const user = d.user,
     admin = user.role === "admin",
     citizen = user.role === "citizen",
-    own = d.reviews.filter(
-      (x) => !x.outcome && (admin || citizen || x.org === user.org),
-    ),
     issues = d.issues.filter((x) => !x.resolved),
     certs = d.entries.filter(
       (e) => types.includes(e.kind) && active(e, d.entries),
     ),
-    expiring = certs.filter(
-      (e) =>
-        e.record.expires &&
-        status(e, d.entries) === "current" &&
-        Date.parse(e.record.expires) - Date.now() < 30 * 86400000,
-    );
+    residentName = (e: Entry) =>
+      d.cases.find((c) => c.id === e.cid)?.name || "";
   const eligible =
     permissions[user.role] &&
     d.cases.some(
@@ -112,7 +108,11 @@ export function Workspace({ page, id }: { page: string; id: number }) {
           ? action("issue")
           : null;
   const find = (...items: unknown[]) =>
-    items.join(" ").toLowerCase().includes(query.toLowerCase());
+    query
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .every((x) => items.join(" ").toLowerCase().includes(x));
   function tools(options: string[], sorting = false) {
     return (
       <div className="tools">
@@ -148,13 +148,65 @@ export function Workspace({ page, id }: { page: string; id: number }) {
         )}
         {sorting && (
           <select
+            aria-label={
+              page === "cases"
+                ? w("priority")
+                : t("Record status", "Gjendja e dokumentit")
+            }
+            value={secondary}
+            onChange={(e) => {
+              narrow(e.target.value);
+              step(0);
+            }}
+          >
+            <option value="">
+              {page === "cases"
+                ? t("All priorities", "Të gjitha prioritetet")
+                : t("All statuses", "Të gjitha gjendjet")}
+            </option>
+            {(page === "cases"
+              ? ["urgent", "high", "routine"]
+              : [
+                  "current",
+                  "historical",
+                  "revoked",
+                  "expired",
+                  "mismatch",
+                  "review",
+                ]
+            ).map((k) => (
+              <option key={k} value={k}>
+                {w(k)}
+              </option>
+            ))}
+          </select>
+        )}
+        {sorting && (
+          <select
             aria-label={t("Sort", "Rendit")}
             value={sort}
-            onChange={(e) => order(e.target.value)}
+            onChange={(e) => {
+              order(e.target.value);
+              step(0);
+            }}
           >
             <option value="updated">{t("Last updated", "Të fundit")}</option>
             <option value="name">{t("Resident A–Z", "Banori A–Z")}</option>
-            <option value="priority">{w("priority")}</option>
+            {page === "certificates" ? (
+              <>
+                <option value="issuer">
+                  {t("Issuer A–Z", "Lëshuesi A–Z")}
+                </option>
+                <option value="expiry">
+                  {t("Earliest expiry", "Skadimi më i afërt")}
+                </option>
+                <option value="old">
+                  {t("Oldest first", "Më të vjetrat")}
+                </option>
+              </>
+            ) : (
+              <option value="priority">{w("priority")}</option>
+            )}
           </select>
         )}
       </div>
@@ -204,7 +256,8 @@ export function Workspace({ page, id }: { page: string; id: number }) {
     const rows = d.cases
       .filter(
         (c) =>
-          (!filter || c.state === filter || c.priority === filter) &&
+          (!filter || c.state === filter) &&
+          (!secondary || secondary === c.priority) &&
           find(c.title, c.name, c.town, c.ref, c.organization, code(c.id)),
       )
       .sort((a, b) =>
@@ -217,106 +270,97 @@ export function Workspace({ page, id }: { page: string; id: number }) {
     return (
       <>
         {title(canCreate(user) && add)}
-        {tools(
-          [
-            "open",
-            "disputed",
-            "review",
-            "resolved",
-            "archived",
-            "urgent",
-            "high",
-            "routine",
-          ],
-          true,
-        )}
+        {tools(["open", "disputed", "review", "resolved", "archived"], true)}
         <Cases rows={rows.slice(offset, offset + 8)} />
         {pages(rows.length)}
       </>
     );
   }
   if (page === "certificates") {
-    const rows = d.entries.filter(
-      (e) =>
-        (!filter || e.kind === filter || status(e, d.entries) === filter) &&
-        find(
-          e.issuer,
-          e.tar,
-          code(e.cid),
-          e.kind,
-          w(e.kind),
-          d.cases.find((c) => c.id === e.cid)?.name,
-          e.id,
-        ),
-    );
+    const phase = (e: Entry) =>
+      d.reviews.some((r) => r.decision === e.id && !r.outcome)
+        ? "review"
+        : status(e, d.entries);
+    const rows = d.entries
+      .filter(
+        (e) =>
+          (!filter || e.kind === filter) &&
+          (!secondary || phase(e) === secondary) &&
+          find(
+            e.issuer,
+            e.tar,
+            e.checksum,
+            code(e.cid),
+            e.kind,
+            w(e.kind),
+            residentName(e),
+            e.record.body,
+            "#" + e.id,
+            "v" + e.version,
+          ),
+      )
+      .sort((a, b) =>
+        sort === "name"
+          ? residentName(a).localeCompare(residentName(b))
+          : sort === "issuer"
+            ? a.issuer.localeCompare(b.issuer)
+            : sort === "expiry"
+              ? (a.record.expires || "9999").localeCompare(
+                  b.record.expires || "9999",
+                )
+              : sort === "old"
+                ? a.id - b.id
+                : b.id - a.id,
+      );
     return (
       <>
         {title(eligible && action("issue"))}
-        {tools([
-          ...types,
-          "decision",
-          "receipt",
-          "finding",
-          "historical",
-          "revoked",
-          "expired",
-          "current",
-        ])}
-        {rows.slice(offset, offset + 8).map((e) => (
-          <Item e={e} key={e.id} />
-        ))}
+        {tools([...types, "decision", "receipt", "finding"], true)}
+        <div className="table ledger">
+          <div className="tr head">
+            <span>{t("Document / issuer", "Dokumenti / lëshuesi")}</span>
+            <span>{w("citizen")}</span>
+            <span>{t("Status", "Gjendja")}</span>
+            <span>{t("Expires", "Skadon")}</span>
+          </div>
+          {rows.slice(offset, offset + 8).map((e) => (
+            <a key={e.id} className="tr" href={"#entry/" + e.id}>
+              <div>
+                <b>
+                  {w(e.kind)} · v{e.version}
+                </b>
+                <small>
+                  #{e.id} · {e.issuer} · {date(e.record.time)}
+                </small>
+              </div>
+              <div className="holder">
+                {residentName(e)}
+                <small>{code(e.cid)}</small>
+              </div>
+              <Tag value={phase(e)} />
+              <small>{e.record.expires ? date(e.record.expires) : "—"}</small>
+              <ChevronRight />
+            </a>
+          ))}
+        </div>
         {!rows.length && <p className="empty">{w("empty")}</p>}
         {pages(rows.length)}
       </>
     );
   }
-  if (page === "reviews") {
+  if (page === "reviews") return <Queue />;
+  if (page === "insights" && !citizen) return <Analytics />;
+  if (page === "compare") return <Compare id={id} />;
+  if (page === "impact")
     return (
       <>
-        {title()}
-        <p>
-          {t(
-            "A change reopens decisions that cited that exact version. Receipt and reassessment are separate actions.",
-            "Ndryshimi rihap vendimet e lidhura me atë version. Konfirmimi dhe rishqyrtimi janë veprime të veçanta.",
-          )}
-        </p>
-        <div className="rowtitle">
-          <h2>
-            {t("Unresolved discrepancies", "Mospërputhjet e hapura")} ·{" "}
-            {issues.length}
-          </h2>
-        </div>
-        {issues.map((i) => (
-          <a className="item" key={i.id} href={"#case/" + i.cid}>
-            <TriangleAlert />
-            <div>
-              <b>
-                {w(i.kind)} · {code(i.cid)}
-              </b>
-              <small>{i.body}</small>
-            </div>
-            <ChevronRight />
-          </a>
-        ))}
-        <div className="rowtitle">
-          <h2>
-            {t("Decision reviews", "Rishqyrtimet")} · {d.reviews.length}
-          </h2>
-        </div>
-        {d.reviews.map((r) => (
-          <Task key={r.id} r={r} />
-        ))}
-        {!d.reviews.length && (
-          <p>
-            {t(
-              "No dependent decisions have been affected yet.",
-              "Ende nuk ka vendime të prekura.",
-            )}
-          </p>
-        )}
+        <a href="#reviews" className="back">
+          {w("reviews")} / {w("impact")}
+        </a>
+        <h1>{w("reviews")}</h1>
+        <Trace id={id} />
       </>
     );
-  }
   if (page === "people" && canCreate(user)) {
     const rows = d.people.filter((x) => find(x.name, x.ref, x.town));
     return (
@@ -368,6 +412,31 @@ export function Workspace({ page, id }: { page: string; id: number }) {
                 <Landmark />
                 {o.name} · {w(o.role)}
               </h3>
+              <p className="abilities">
+                {permissions[o.role]?.length
+                  ? t("Can issue", "Mund të lëshojë") +
+                    " · " +
+                    permissions[o.role].map(w).join(", ")
+                  : o.role === "admin"
+                    ? t(
+                        "Accounts, organizations and case assignments",
+                        "Llogaritë, organizatat dhe caktimet",
+                      )
+                    : o.role === "verifier"
+                      ? t(
+                          "Read and verify assigned cases",
+                          "Lexon dhe verifikon rastet e caktuara",
+                        )
+                      : o.role === "citizen"
+                        ? t(
+                            "Personal records, evidence and appeals",
+                            "Dokumentet personale, dëshmitë dhe ankesat",
+                          )
+                        : t(
+                            "Decisions and reviews for assigned cases",
+                            "Vendime dhe shqyrtime të rasteve të caktuara",
+                          )}
+              </p>
               {d.users
                 .filter((u) => u.org === o.id)
                 .map((u) => (
@@ -376,6 +445,11 @@ export function Workspace({ page, id }: { page: string; id: number }) {
                       {u.handle.charAt(0).toUpperCase()}
                     </span>
                     <b>{u.handle}</b>
+                    <span className={u.enabled ? "tag green" : "tag rose"}>
+                      {u.enabled
+                        ? t("Enabled", "Aktive")
+                        : t("Disabled", "Joaktive")}
+                    </span>
                     {u.id !== user.id && (
                       <button
                         className="outline"
@@ -468,7 +542,7 @@ export function Workspace({ page, id }: { page: string; id: number }) {
       ShieldCheck,
       t("Integrity checks", "Verifikime"),
       d.checks.length,
-      "certificates",
+      "insights",
     ],
   ];
   const breakdown = ["open", "disputed", "review", "resolved", "archived"]
@@ -478,7 +552,7 @@ export function Workspace({ page, id }: { page: string; id: number }) {
     ? t("My records", "Dokumentet e mia")
     : user.role === "verifier"
       ? t("Verification desk", "Zyra e verifikimit")
-      : t("Workspace overview", "Përmbledhja e punës");
+      : t("Operations overview", "Përmbledhja e punës");
   return (
     <>
       <div className="pageTitle">
@@ -517,6 +591,7 @@ export function Workspace({ page, id }: { page: string; id: number }) {
           ))}
         </div>
       )}
+      {citizen ? <ResidentIntro /> : <Overview />}
       {!citizen && breakdown.length > 0 && (
         <div className="breakdown">
           <div className="track" aria-hidden="true">
@@ -550,56 +625,11 @@ export function Workspace({ page, id }: { page: string; id: number }) {
             <h2>
               {citizen
                 ? w("certificates")
-                : t("Needs attention", "Kërkon vëmendje")}
+                : t("Recent records", "Dokumentet e fundit")}
             </h2>
           </div>
-          {citizen ? (
-            certs.map((e) => <Item key={e.id} e={e} />)
-          ) : (
-            <>
-              {own.slice(0, 3).map((r) => (
-                <a key={r.id} className="item" href={"#entry/" + r.replacement}>
-                  <GitBranch />
-                  <div>
-                    <b>
-                      {w(r.acknowledgement ? "reassess" : "ack")} ·{" "}
-                      {code(r.cid)}
-                    </b>
-                    <small>
-                      {d.entries.find((e) => e.id === r.decision)?.issuer} · #
-                      {r.decision}
-                    </small>
-                  </div>
-                  <ChevronRight />
-                </a>
-              ))}
-              {issues.slice(0, 3).map((i) => (
-                <a key={i.id} href={"#case/" + i.cid} className="item">
-                  <TriangleAlert />
-                  <div>
-                    <b>{w(i.kind)}</b>
-                    <small>{code(i.cid)}</small>
-                  </div>
-                  <ChevronRight />
-                </a>
-              ))}
-              {!own.length && !issues.length && (
-                <p>{t("No reviews waiting.", "Pa rishqyrtime në pritje.")}</p>
-              )}
-            </>
-          )}
-          {expiring.map((e) => (
-            <a key={e.id} href={"#entry/" + e.id} className="item">
-              <Clock3 />
-              <div>
-                <b>{w(e.kind)}</b>
-                <small>
-                  {code(e.cid)} · {t("Expires", "Skadon")}{" "}
-                  {date(e.record.expires!)}
-                </small>
-              </div>
-              <ChevronRight />
-            </a>
+          {(citizen ? certs : d.entries.slice(0, 5)).map((e) => (
+            <Item key={e.id} e={e} />
           ))}
         </div>
         <div>

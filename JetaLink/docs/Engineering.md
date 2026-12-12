@@ -10,7 +10,9 @@ One current decision cites one exact evidence version. A correction, revocation 
 
 A file hash can be compared on the resident's timeline or on a certificate citing that evidence. The application cannot recover the file. The private evidence package contains the anchored records and their cited evidence. Internal notes, uncited statements and inbox events are outside the Registry proof. The public receipt exposes the TAR, version and blinded commitment. A checker still needs the actual evidence to confirm document contents.
 
-## Local verification on 12 December 2026
+## Earlier verification at 775f7a1
+
+See the [current functional audit](Functional-audit.md) for the latest review.
 
 - TypeScript check and esbuild succeeded. The minified local JavaScript was about 263 kB before compression.
 - Nine domain and API tests passed including the local live Registry. Tests covered read and write permissions, account disablement, invalid input privacy, expiry, renewal, revocation, tampering, duplicate requests, stale revisions, mismatches, appeal isolation and a deliberately unreachable RPC endpoint. A separate replay test generated two independent five-case databases, restarted the app and compared all eight persisted versions.

@@ -2,18 +2,14 @@ import { useState, useEffect } from "react";
 import {
   ArrowRight,
   ChevronRight,
-  ArrowDown,
   FileCheck2,
   ShieldCheck,
   GitBranch,
   CheckCircle2,
   Download,
   Building2,
-  Plus,
   TriangleAlert,
-  Clock3,
   ArrowLeft,
-  CornerDownRight,
 } from "lucide-react";
 import {
   useApp,
@@ -70,7 +66,13 @@ export function Item({ e }: { e: Entry }) {
           #{e.id} · {e.issuer} · {date(e.record.time)}
         </small>
       </div>
-      <Tag value={status(e, d.entries)} />
+      <Tag
+        value={
+          d.reviews.some((r) => r.decision === e.id && !r.outcome)
+            ? "review"
+            : status(e, d.entries)
+        }
+      />
       <ChevronRight />
     </a>
   );
@@ -114,7 +116,7 @@ function CompareFile({ digest }: { digest: string }) {
   );
 }
 export function Timeline({ cid }: { cid: number }) {
-  const { data: d, w, t } = useApp();
+  const { data: d, w } = useApp();
   return (
     <div className="timeline">
       {d.activity
@@ -192,6 +194,19 @@ export function CaseGraph({ c }: { c: Case }) {
             </option>
           ))}
         </select>
+      </div>
+      <div className="actions graphTools">
+        {rows
+          .filter((e) => d.reviews.some((r) => r.replacement === e.id))
+          .map((e) => (
+            <a className="outline" href={"#impact/" + e.id} key={e.id}>
+              {w("impact")} · #{e.id} v{e.version}
+              <ArrowRight />
+            </a>
+          ))}
+        {rows.some((e) => e.tar === node.tar && e.id !== node.id) && (
+          <a href={"#compare/" + node.id}>{w("compare")}</a>
+        )}
       </div>
       <div className="graph">
         <div>
@@ -323,6 +338,14 @@ export function Task({ r }: { r: Review }) {
             }
           >
             {w(r.acknowledgement ? "reassess" : "ack")}
+          </button>
+        ) : location.hash === "#entry/" + r.replacement ? (
+          <button
+            className="outline"
+            onClick={() => document.getElementById("verify-copy")?.focus()}
+          >
+            <ShieldCheck />
+            {w("verifyFirst")}
           </button>
         ) : (
           <a className="outline" href={"#entry/" + r.replacement}>
@@ -547,6 +570,11 @@ export function FilePage({ c }: { c: Case }) {
                     t("Assigned office", "Zyrë e caktuar")}
                 </p>
               ))}
+            {owner &&
+              assigned.some((x) =>
+                d.orgs.some((o) => o.id === x.org && o.role === "verifier"),
+              ) &&
+              button("unshare")}
             {owner && !locked && (
               <div className="actions">
                 {["assign", "share"]
@@ -625,7 +653,30 @@ export function RecordPage({ e }: { e: Entry }) {
             {e.issuer} · {c.name} · #{e.id}
           </p>
         </div>
-        <Tag value={status(e, d.entries)} />
+        <div className="actions">
+          {versions.length > 1 && (
+            <a href={"#compare/" + e.id} className="outline">
+              {w("compare")}
+            </a>
+          )}
+          {d.reviews
+            .filter((r) => r.replacement === e.id || r.source === e.id)
+            .map((r) => r.replacement)
+            .filter((x, i, arr) => arr.indexOf(x) === i)
+            .map((x) => (
+              <a className="outline" href={"#impact/" + x} key={x}>
+                <GitBranch />
+                {w("impact")} v{d.entries.find((v) => v.id === x)?.version}
+              </a>
+            ))}
+          <Tag
+            value={
+              d.reviews.some((r) => r.decision === e.id && !r.outcome)
+                ? "review"
+                : status(e, d.entries)
+            }
+          />
+        </div>
       </div>
       <div className="caseGrid">
         <div>
@@ -682,6 +733,7 @@ export function RecordPage({ e }: { e: Entry }) {
           </div>
           <div className="actions">
             <button
+              id="verify-copy"
               className="primary"
               disabled={busy}
               onClick={() =>

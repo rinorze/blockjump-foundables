@@ -268,6 +268,84 @@ def test_source_scope(env):
     ]
 
 
+def test_new_workspace(env):
+    admin, civil, cit, verifier = [
+        client(env, r) for r in ["admin", "civil", "citizen", "verifier"]
+    ]
+    office = dict(name="New review office", role="social")
+    post(civil, "orgs", office, 403)
+    org = post(admin, "orgs", office)["id"]
+    post(admin, "orgs", office, 409)
+    pw = secrets.token_urlsafe()
+    data = dict(handle="member2", org=org, password=pw)
+    post(cit, "users", data, 403)
+    uid = post(admin, "users", data)["id"]
+    member = client({"member2": (org, pw)}, "member2")
+    cid = create(env, civil)
+    assert not work(member)["cases"]
+    change(civil, cid, "priority", priority="routine")
+    change(civil, cid, "assign", org=org)
+    assert work(member)["cases"][0]["priority"] == "routine"
+    change(member, cid, "priority", 403, priority="urgent")
+    change(member, cid, "issue", 403, kind="residence")
+    change(civil, cid, "issue", kind="residence")
+    first = work(member)["entries"][0]
+    post(verifier, "verify", dict(entry=first["id"], record=first["record"]), 404)
+    change(civil, cid, "share", org=env["verifier"][0])
+    verify(verifier, first)
+    change(member, cid, "unshare", 403, org=env["verifier"][0])
+    change(civil, cid, "unshare", org=env["verifier"][0])
+    assert not work(verifier)["cases"] and not work(verifier)["alerts"]
+    post(verifier, "verify", dict(entry=first["id"], record=first["record"]), 404)
+    verify(member, first)
+    change(member, cid, "decide", target=first["id"], outcome="refer")
+    change(civil, cid, "correct", target=first["id"], confirm=True)
+    job = work(member)["reviews"][0]
+    replacement = work(member)["entries"][0]
+    assert job["org"] == org
+    verify(member, replacement)
+    change(member, cid, "ack", review=job["id"])
+    change(member, cid, "reassess", review=job["id"], outcome="retain")
+    change(civil, cid, "revoke", target=replacement["id"], confirm=True)
+    second = work(member)["reviews"][0]
+    assert second["decision"] == work(member)["reviews"][1]["outcome"]
+    verify(member, work(member)["entries"][0])
+    change(member, cid, "ack", review=second["id"])
+    change(member, cid, "reassess", 409, review=second["id"], outcome="retain")
+    change(member, cid, "reassess", review=second["id"], outcome="withdraw")
+    change(civil, cid, "resolve")
+    change(civil, cid, "archive")
+    change(civil, cid, "reopen")
+    post(admin, "access", dict(user=uid, enabled=False))
+    assert member.get("/api/work").status_code == 401
+    post(admin, "access", dict(user=uid, enabled=True))
+    assert member.get("/api/work").status_code == 401
+    assert (
+        work(client({"member2": (org, pw)}, "member2"))["cases"][0]["state"] == "open"
+    )
+    with db.connect() as conn:
+        assert not conn.execute("PRAGMA foreign_key_check").fetchall()
+
+
+def test_session_and_api_surface(env):
+    c = TestClient(app.app, headers={"X-JetaLink": "1"})
+    assert c.get("/api/health").json()["ok"]
+    assert c.get("/api/example").json() == []
+    assert c.get("/api/registry").json() == {"mode": "demo"}
+    response = c.post("/api/login", json=dict(handle="admin", password=env["admin"][1]))
+    assert (
+        "HttpOnly" in response.headers["set-cookie"]
+        and "SameSite=strict" in response.headers["set-cookie"]
+    )
+    with db.connect(True) as conn:
+        conn.execute("UPDATE sessions SET expires=0")
+    assert c.get("/api/work").status_code == 401
+    assert (
+        c.post("/api/login", json=dict(handle="admin", password="wrong")).status_code
+        == 401
+    )
+
+
 def test_error_privacy(env):
     c = TestClient(app.app, headers={"X-JetaLink": "1"})
     pw = secrets.token_urlsafe(180)

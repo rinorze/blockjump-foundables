@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { QuickFind } from "./QuickFind";
 import { createRoot } from "react-dom/client";
 import {
   LayoutDashboard,
@@ -9,7 +10,6 @@ import {
   FileCheck2,
   Bell,
   LogOut,
-  Languages,
   RefreshCw,
   Menu,
   X,
@@ -17,14 +17,16 @@ import {
   Check,
   ChevronRight,
   LoaderCircle,
-  Accessibility,
 } from "lucide-react";
 import { api, C, words, go, canCreate, type Work } from "./model";
 import { Logo, Public } from "./Public";
 import { Forms, type Modal } from "./Forms";
 import { Workspace } from "./Workspace";
 import "@fontsource-variable/manrope";
+import "@fontsource-variable/source-serif-4/wght-italic.css";
 import "./style.css";
+import "./experience.css";
+import { ChevronDown, Globe2, ChartNoAxesCombined } from "lucide-react";
 
 const getRoute = () => location.hash.slice(1) || "home";
 function App() {
@@ -44,7 +46,17 @@ function App() {
     [drawer, toggle] = useState(false),
     [modal, display] = useState<Modal>();
   const live = mode === "live",
-    pub = ["home", "how", "verify", "pilot", "sign"].includes(page);
+    pub = [
+      "home",
+      "how",
+      "verify",
+      "pilot",
+      "sign",
+      "residents",
+      "institutions",
+      "help",
+      "trust",
+    ].includes(page);
   async function refresh() {
     set(await api("work"));
   }
@@ -139,14 +151,19 @@ function App() {
     return () => clearTimeout(timer);
   }, [msg]);
   const language = (
-    <button
-      className="lang"
-      onClick={() => lang(!sq)}
-      aria-label={t("Switch to Albanian", "Kalo në anglisht")}
-    >
-      <Languages />
-      {sq ? "EN" : "SQ"}
-    </button>
+    <div className="locale">
+      <Globe2 />
+      <span aria-hidden="true">{sq ? "SQ" : "EN"}</span>
+      <ChevronDown />
+      <select
+        value={sq ? "sq" : "en"}
+        aria-label={t("Language", "Gjuha")}
+        onChange={(e) => lang(e.target.value === "sq")}
+      >
+        <option value="en">English</option>
+        <option value="sq">Shqip</option>
+      </select>
+    </div>
   );
   const zoom = (
     <button
@@ -175,12 +192,19 @@ function App() {
     cases: FolderOpen,
     certificates: FileCheck2,
     reviews: GitBranch,
+    ...(d?.user.role !== "citizen" ? { insights: ChartNoAxesCombined } : {}),
     alerts: Bell,
     ...(d && canCreate(d.user) ? { people: Users } : {}),
     ...(d?.user.role === "admin" ? { team: Building2 } : {}),
   };
   const selected =
-    page === "case" ? "cases" : page === "entry" ? "certificates" : page;
+    page === "case"
+      ? "cases"
+      : page === "impact"
+        ? "reviews"
+        : ["entry", "compare"].includes(page)
+          ? "certificates"
+          : page;
   return (
     <C.Provider
       value={{
@@ -232,8 +256,10 @@ function App() {
             <div className="account">
               <span className="avatar">{d.user.handle[0].toUpperCase()}</span>
               <div>
-                <b>{d.user.handle}</b>
-                <small>{w(d.user.role)}</small>
+                <b>{d.user.organization}</b>
+                <small>
+                  {d.user.handle} · {w(d.user.role)}
+                </small>
               </div>
             </div>
             <nav>
@@ -277,13 +303,15 @@ function App() {
                 {t("Sign out", "Dil")}
               </button>
               <button className="diagnostic" onClick={diagnostics}>
-                <i className={registry === "offline" ? "red" : ""} />
+                <i
+                  className={!registry || registry === "offline" ? "red" : ""}
+                />
                 <span>
                   {live ? "Compellio" : t("Simulation", "Simulim")}
                   <small>
                     {registry === "offline"
                       ? t("Unavailable", "Pa lidhje")
-                      : registry}
+                      : registry || t("Checking…", "Duke verifikuar…")}
                   </small>
                 </span>
                 <RefreshCw />
@@ -304,6 +332,7 @@ function App() {
                 <ChevronRight />
                 {w(selected)}
               </span>
+              <QuickFind key={route} />
               <span className="tag">
                 {live
                   ? t("Local chain", "Zinxhir lokal")
@@ -345,20 +374,22 @@ function App() {
           }}
         />
       )}
-      {!modal && (error || msg || busy) && (
-        <div
-          className={"toast " + (error ? "error" : "")}
-          role={error ? "alert" : "status"}
-        >
-          {busy ? <LoaderCircle className="spin" /> : !error && <Check />}
-          {error || msg || t("Working…", "Duke punuar…")}
-          {error && (
-            <button aria-label={w("cancel")} onClick={() => fail("")}>
-              <X />
-            </button>
-          )}
-        </div>
-      )}
+      {!modal &&
+        ((page !== "sign" && d) || !error || (pub && page !== "sign")) &&
+        (error || msg || busy) && (
+          <div
+            className={"toast " + (error ? "error" : "")}
+            role={error ? "alert" : "status"}
+          >
+            {busy ? <LoaderCircle className="spin" /> : !error && <Check />}
+            {error || msg || t("Working…", "Duke punuar…")}
+            {error && (
+              <button aria-label={w("cancel")} onClick={() => fail("")}>
+                <X />
+              </button>
+            )}
+          </div>
+        )}
     </C.Provider>
   );
 }

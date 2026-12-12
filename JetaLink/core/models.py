@@ -72,6 +72,7 @@ class Change(Form):
         "archive",
         "reopen",
         "share",
+        "unshare",
     ]
     body: Text
     org: Id | None = None

@@ -294,16 +294,25 @@ export function Forms({
             </>
           )}
           {a === "priority" && priorities}
-          {["assign", "share"].includes(a) && (
+          {["assign", "share", "unshare"].includes(a) && (
             <label>
-              {t("Office receiving case access", "Zyra që merr qasje në rast")}
+              {a === "unshare"
+                ? w("unshare")
+                : t(
+                    "Office receiving case access",
+                    "Zyra që merr qasje në rast",
+                  )}
               <select required name="org">
                 {blank}
                 {options(
-                  (a === "share"
+                  (a !== "assign"
                     ? d.orgs.filter((x) => x.role === "verifier")
                     : offices
-                  ).filter((o) => !assigned.some((r) => r.org === o.id)),
+                  ).filter(
+                    (o) =>
+                      assigned.some((r) => r.org === o.id) ===
+                      (a === "unshare"),
+                  ),
                 )}
               </select>
             </label>
@@ -502,6 +511,33 @@ export function Forms({
                 rows={3}
               />
             </label>
+          )}
+          {isVersion && entry && (
+            <div className="notice">
+              <b>
+                {t("Decisions to reassess", "Vendime për rishqyrtim")} ·{" "}
+                {
+                  d.entries.filter(
+                    (e) => e.record.basis === entry.id && active(e, d.entries),
+                  ).length
+                }
+              </b>
+              {d.entries
+                .filter(
+                  (e) => e.record.basis === entry.id && active(e, d.entries),
+                )
+                .map((e) => (
+                  <p key={e.id}>
+                    {e.issuer} · #{e.id}
+                  </p>
+                ))}
+              <small>
+                {t(
+                  "Only decisions citing this version will enter review.",
+                  "Vetëm vendimet që citojnë këtë version do të rishqyrtohen.",
+                )}
+              </small>
+            </div>
           )}
           {(isVersion || a === "dismiss") && (
             <label className="check">

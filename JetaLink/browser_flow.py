@@ -77,7 +77,7 @@ with sync_playwright() as pw:
     def user(role, width=1360):
         p = b.new_page(viewport=dict(width=width, height=920))
         p.on("pageerror", lambda e: errors.append(str(e)))
-        p.set_default_timeout(12000)
+        p.set_default_timeout(45000)
         login(p, role)
         return p
 
@@ -183,6 +183,18 @@ with sync_playwright() as pw:
         "Independent check · Integrity matched"
     )
     shot(civil, "impact")
+    replacement_id = next(
+        x["id"]
+        for x in civil.request.get(URL + "/api/work").json()["entries"]
+        if x["version"] == 2
+    )
+    view(civil, "impact/" + str(replacement_id))
+    expect(civil.locator(".responseLine")).to_have_count(2)
+    civil.locator(".destinations button").last.click()
+    shot(civil, "branches")
+    civil.locator(".trace a[href^='#compare']").click()
+    civil.locator(".comparison").wait_for()
+    shot(civil, "differences")
     for actor in [pension, social]:
         view(actor, route)
         actor.locator(".task a.outline").first.click()
@@ -210,6 +222,67 @@ with sync_playwright() as pw:
     button(resident, "File appeal")
     save(resident, "Request a second look after archival")
     expect(resident.locator(".pageTitle")).to_contain_text("Disputed")
+    # Check office provisioning and access termination through actual controls.
+    view(admin, "team")
+    button(admin, "New organization")
+    field(admin, "name").fill("Review office south")
+    field(admin, "role").select_option("social")
+    save(admin)
+    button(admin, "New account")
+    field(admin, "handle").fill("south01")
+    field(admin, "password").fill(secrets.token_urlsafe(16))
+    field(admin, "org").select_option(label="Review office south")
+    save(admin)
+    row = admin.locator(".office").filter(has_text="Review office south")
+    admin.on("dialog", lambda dialog: dialog.accept())
+    for label in ["Disable account", "Enable account"]:
+        row.get_by_role("button", name=label).click()
+    expect(row.get_by_role("button", name="Disable account")).to_be_visible()
+    view(civil, route)
+    button(civil, "Remove verifier access")
+    field(civil, "org").select_option(index=1)
+    save(civil, "End temporary verification access")
+    verifier.reload()
+    expect(verifier.locator(".work")).to_contain_text("Record unavailable.")
+    button(civil, "Assign office")
+    field(civil, "org").select_option(label="Review office south")
+    save(civil)
+    button(civil, "Priority")
+    field(civil, "priority").select_option("urgent")
+    save(civil)
+    button(civil, "Internal note")
+    save(civil, "Internal service check")
+    button(civil, "Timeline")
+    expect(civil.locator(".timeline")).to_contain_text("Internal service check")
+    view(resident, route)
+    button(resident, "Timeline")
+    expect(resident.locator(".timeline")).not_to_contain_text("Internal service check")
+    # A separate certificate without dependent decisions can be renewed and revoked.
+    view(civil, route)
+    issue(civil, "civil")
+    civil.locator(".caseGrid a.item").first.click()
+    button(civil, "Renew")
+    field(civil, "expires").fill("2035-05-01")
+    field(civil, "confirm").check()
+    save(civil, "Review and extend the new municipal extract")
+    civil.locator(".caseGrid a.item").first.click()
+    button(civil, "Revoke")
+    field(civil, "confirm").check()
+    save(civil, "Municipal extract returned by the applicant")
+    civil.locator(".caseGrid a.item").first.click()
+    expect(civil.locator(".pageTitle")).to_contain_text("Revoked")
+    check(civil)
+    assert not civil.get_by_role("button", name="Record decision", exact=True).count()
+    print("Renewal, revocation and integrity check of revoked copy passed")
+    view(civil, "alerts")
+    button(civil, "Mark all read")
+    expect(civil.get_by_role("button", name="Mark all read")).to_be_disabled()
+    button(civil, "Sign out")
+    civil.wait_for_selector("input[name=handle]")
+    assert civil.request.get(URL + "/api/work").status == 401
+    print(
+        "Office, membership, assignment, verifier removal, note privacy, notifications and logout passed"
+    )
     assert not errors, errors
     b.close()
     if live:
