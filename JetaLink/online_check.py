@@ -1,11 +1,17 @@
-"""Opt-in, stateful Chrome QA for the operator's dedicated synthetic review tunnel."""
+"""Opt-in, stateful Chrome QA for the operator's dedicated synthetic review site."""
 
 from pathlib import Path
 import os, re, secrets, uuid, json
 
-host = Path(".local/review-host.txt").read_text(encoding="ascii").strip()
-assert re.fullmatch("[a-z0-9-]+[.]trycloudflare[.]com", host)
-os.environ.update(APP_URL="https://" + host, ACCOUNTS=".local/reviewers.txt")
+if os.getenv("JL_HOSTED") == "1":
+    os.environ.update(
+        APP_URL="https://jetalink-foundables.onrender.com",
+        ACCOUNTS=".local/cloud-accounts.txt",
+    )
+else:
+    host = Path(".local/review-host.txt").read_text(encoding="ascii").strip()
+    assert re.fullmatch("[a-z0-9-]+[.]trycloudflare[.]com", host)
+    os.environ.update(APP_URL="https://" + host, ACCOUNTS=".local/reviewers.txt")
 from inspect_ui import path_for, login, URL, shot
 from playwright.sync_api import sync_playwright, expect
 
@@ -25,6 +31,7 @@ def save(p, s="Checked fictional visit record"):
 
 def view(p, route):
     p.goto(URL + path_for(route))
+    p.wait_for_selector(".work h1")
     p.reload()
     p.wait_for_selector(".work h1")
     assert p.evaluate("document.documentElement.scrollWidth<=innerWidth")

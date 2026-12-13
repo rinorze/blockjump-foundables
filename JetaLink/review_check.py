@@ -3,9 +3,15 @@
 import json, os, re, uuid
 from pathlib import Path
 
-host = Path(".local/review-host.txt").read_text(encoding="ascii").strip()
-assert re.fullmatch("[a-z0-9-]+[.]trycloudflare[.]com", host)
-os.environ.update(APP_URL="https://" + host, ACCOUNTS=".local/reviewers.txt")
+if os.getenv("JL_HOSTED") == "1":
+    os.environ.update(
+        APP_URL="https://jetalink-foundables.onrender.com",
+        ACCOUNTS=".local/cloud-accounts.txt",
+    )
+else:
+    host = Path(".local/review-host.txt").read_text(encoding="ascii").strip()
+    assert re.fullmatch("[a-z0-9-]+[.]trycloudflare[.]com", host)
+    os.environ.update(APP_URL="https://" + host, ACCOUNTS=".local/reviewers.txt")
 from inspect_ui import path_for, login, URL, shot
 from playwright.sync_api import sync_playwright, expect
 

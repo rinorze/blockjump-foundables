@@ -434,7 +434,7 @@
   outline-color: #82a3ff;
   border-color: #82a3ff;
 }
-.qr svg {
+.qr > svg {
   display: block;
   width: 196px;
   height: 196px;
