@@ -1,3 +1,5 @@
+import { paths } from "./navigation";
+import { Link } from "react-router-dom";
 import { useState } from "react";
 import {
   FileCheck2,
@@ -209,7 +211,7 @@ export function Showcase() {
           </button>
         ))}
       </div>
-      <a href={i === 6 ? "#verify" : "#sign"}>
+      <Link to={i === 6 ? paths.verify : paths.sign}>
         <img
           loading="eager"
           src={"/tour/" + pages[i] + ".webp"}
@@ -217,7 +219,7 @@ export function Showcase() {
           height="800"
           alt={w(pages[i]) + " · " + t("Example screen", "Shembull")}
         />
-      </a>
+      </Link>
     </section>
   );
 }
@@ -296,10 +298,10 @@ export function Solutions() {
           </small>
           <h3>{items[i][0]}</h3>
           <p>{items[i][1]}</p>
-          <a href="#pilot">
+          <Link to={paths.pilot}>
             {w("pilot")}
             <ArrowRight />
-          </a>
+          </Link>
         </article>
       </div>
     </section>

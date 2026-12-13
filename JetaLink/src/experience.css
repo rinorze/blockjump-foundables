@@ -780,7 +780,7 @@ footer a:hover {
 .railbottom .diagnostic {
   margin-top: 8px;
 }
-.rail nav a[href="#reviews"] b {
+.rail nav a[href="/dashboard/reconciliation"] b {
   background: #ffe5bd;
   color: #843c0a;
 }

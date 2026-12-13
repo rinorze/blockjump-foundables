@@ -2,6 +2,9 @@
 
 import json
 import logging
+import sqlite3
+from contextlib import closing
+from pathlib import Path
 import secrets
 import httpx
 import registry_client as reg
@@ -26,7 +29,20 @@ logger = logging.getLogger("uvicorn.error")
 
 def registry(call, *args):
     try:
-        return call(*args)
+        if store.MODE != "live" or call is reg.status:
+            return call(*args)
+        # Local and review databases share one DCAP.Web receipt file. Coordinate
+        # all workers on this host across the entire write and confirmation.
+        folder = Path(__file__).resolve().parents[1] / ".local"
+        folder.mkdir(exist_ok=True)
+        try:
+            with closing(
+                sqlite3.connect(folder / "registry-lock.sqlite", timeout=45)
+            ) as lock:
+                lock.execute("BEGIN IMMEDIATE")
+                return call(*args)
+        except (OSError, sqlite3.Error) as error:
+            raise reg.RegistryError("Registry lock unavailable") from error
     except (
         httpx.HTTPError,
         reg.RegistryError,

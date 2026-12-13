@@ -1,8 +1,12 @@
+import { pathFor } from "./navigation";
+import { useGo } from "./navigation";
+import { Link } from "react-router-dom";
 import { useEffect, useRef, useState } from "react";
 import { Search, X, ChevronRight } from "lucide-react";
 import { useApp, code } from "./model";
 
 export function QuickFind() {
+  const go = useGo();
   const { data: d, t, w } = useApp();
   const ref = useRef<HTMLDialogElement>(null);
   const [q, set] = useState("");
@@ -97,7 +101,7 @@ export function QuickFind() {
               }
               if (e.key === "Enter" && hits.length) {
                 ref.current?.close();
-                location.hash = hits[0].to;
+                go(hits[0].to);
               }
             }}
           />
@@ -111,9 +115,9 @@ export function QuickFind() {
         </div>
         <div className="results">
           {hits.slice(0, 20).map((x) => (
-            <a
+            <Link
               key={x.to}
-              href={"#" + x.to}
+              to={pathFor(x.to)}
               className="item"
               onClick={() => ref.current?.close()}
             >
@@ -122,7 +126,7 @@ export function QuickFind() {
                 <small>{x.subtitle}</small>
               </div>
               <ChevronRight />
-            </a>
+            </Link>
           ))}
           {!hits.length && <p>{w("empty")}</p>}
         </div>

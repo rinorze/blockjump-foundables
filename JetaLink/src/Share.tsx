@@ -1,3 +1,5 @@
+import { Link } from "react-router-dom";
+import { encodeReceipt, pathFor } from "./navigation";
 import { QRCodeSVG } from "qrcode.react";
 import { useState } from "react";
 import { useApp, type Entry } from "./model";
@@ -5,16 +7,15 @@ import { Link2 } from "lucide-react";
 export function ShareReceipt({ e }: { e: Entry }) {
   const { t } = useApp(),
     [copied, set] = useState(false);
-  const url =
-    location.origin +
-    "/#verify/" +
-    btoa(
-      JSON.stringify({
+  const path = pathFor(
+    "receipt/" +
+      encodeReceipt({
         tar: e.tar,
         version: e.version,
         commitment: e.commitment,
       }),
-    );
+  );
+  const url = location.origin + path;
   return (
     <details className="qr">
       <summary>
@@ -32,7 +33,7 @@ export function ShareReceipt({ e }: { e: Entry }) {
           "Kushdo me lidhjen mund të verifikojë këtë version. Emri dhe rasti nuk përfshihen.",
         )}
       </p>
-      <a href={url}>{t("Open receipt", "Hap dëftesën")}</a>
+      <Link to={path}>{t("Open receipt", "Hap dëftesën")}</Link>
       <button
         type="button"
         className="outline"

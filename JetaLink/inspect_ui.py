@@ -1,7 +1,7 @@
 """Check the seeded local preview, without modifying its case records."""
 
 from pathlib import Path
-import os
+import os, json
 from playwright.sync_api import sync_playwright, expect
 from PIL import Image
 
@@ -11,7 +11,15 @@ root.mkdir(exist_ok=True)
 Path("../.research").mkdir(exist_ok=True)
 
 
-def login(page, role):
+routes = json.loads(Path("src/routes.json").read_text(encoding="utf8"))
+
+
+def path_for(route):
+    name, _, record = route.partition("/")
+    return routes[name].replace(":id", record)
+
+
+def login(page, role, path="/auth/login"):
     account = next(
         x.split()
         for x in Path(os.getenv("ACCOUNTS", ".local/reconcile-local-live-accounts.txt"))
@@ -19,11 +27,38 @@ def login(page, role):
         .splitlines()
         if x.split()[0] == role
     )
-    page.goto(URL + "/#sign")
+    page.goto(URL + path)
     page.locator("input[name=handle]").fill(account[0])
     page.locator("input[name=password]").fill(account[1])
     page.locator("form .primary").click()
     page.wait_for_selector(".work", timeout=60000)
+
+
+def check_navigation(browser):
+    page = browser.new_page()
+    page.goto(URL + "/#product")
+    expect(page).to_have_url(URL + "/product")
+    page.locator('header a[href="/solutions"]').click()
+    expect(page).to_have_url(URL + "/solutions")
+    page.go_back()
+    expect(page).to_have_url(URL + "/product")
+    page.go_forward()
+    expect(page).to_have_url(URL + "/solutions")
+    page.reload()
+    page.locator(".library h1").wait_for()
+    path = "/dashboard/reconciliation"
+    login(page, "civil", path)
+    expect(page).to_have_url(URL + path)
+    page.locator(".queueGroup a[href^='/dashboard/reconciliation/']").first.click()
+    page.locator(".viewbox").wait_for()
+    direct = page.url
+    page.reload()
+    page.locator(".viewbox").wait_for()
+    expect(page).to_have_url(direct)
+    page.goto(URL + "/admin/audit")
+    expect(page.locator(".work .notice")).to_be_visible()
+    assert not page.locator(".work .deskPanel").count()
+    page.close()
 
 
 def shot(page, name):
@@ -45,6 +80,7 @@ if __name__ == "__main__":
         page.on("pageerror", lambda e: problems.append(str(e)))
         cdp = page.context.new_cdp_session(page)
         cdp.send("Performance.enable")
+        check_navigation(browser)
         page.goto(URL)
         page.set_default_timeout(60000)
         page.wait_for_selector(".example")
@@ -100,21 +136,21 @@ if __name__ == "__main__":
         page.locator(".finder .item").first.wait_for()
         page.keyboard.press("Escape")
         expect(page.locator(".finder")).not_to_be_visible()
-        page.goto(URL + "/#insights")
+        page.goto(URL + "/dashboard/reports")
         page.locator(".bars button").first.click()
         page.get_by_label("Period", exact=True).select_option("14")
         expect(page.locator(".bars button")).to_have_count(14)
-        page.goto(URL + "/#dashboard")
+        page.goto(URL + "/dashboard")
         data = page.request.get(URL + "/api/work").json()
         case = next(x for x in data["cases"] if x["state"] == "disputed")
         evidence = next(x for x in data["entries"] if x["version"] == 2)
-        page.locator('.breakdown a[href="#cases/disputed"]').click()
+        page.locator('.breakdown a[href="/dashboard/cases?status=disputed"]').click()
         expect(page.locator("a.tr")).to_have_count(
             sum(x["state"] == "disputed" for x in data["cases"])
         )
         page.locator(".tools input[type=search]").fill("not-a-real-jl-id")
         expect(page.locator("a.tr")).to_have_count(0)
-        page.goto(URL + "/#certificates")
+        page.goto(URL + "/dashboard/certificates")
         if len(data["entries"]) > 8:
             page.get_by_role("button", name="Next", exact=True).click()
             expect(page.locator(".pager small")).to_contain_text("9–")
@@ -125,9 +161,7 @@ if __name__ == "__main__":
         page.get_by_label("Sort", exact=True).select_option("old")
         route = "case/" + str(case["id"])
         target = "entry/" + str(evidence["id"])
-        page.evaluate(
-            Path("node_modules/axe-core/axe.min.js").read_text(encoding="utf-8")
-        )
+        page.add_init_script(path="node_modules/axe-core/axe.min.js")
         count = 0
         for width, height in [(1440, 920), (390, 844), (820, 1180)]:
             page.set_viewport_size(dict(width=width, height=height))
@@ -165,7 +199,10 @@ if __name__ == "__main__":
                 "alerts",
                 "people",
             ]:
-                page.evaluate("r=>location.hash=r", r)
+                response = page.goto(URL + path_for(r))
+                assert response.ok, (r, response.status)
+                page.wait_for_selector("main h1")
+                assert "#" not in page.url and not page.locator('a[href^="#"]').count()
                 page.wait_for_timeout(190)
                 if page.locator(".bar").count():
                     assert page.locator(".bar .quick").count() == 1
@@ -186,14 +223,14 @@ if __name__ == "__main__":
                         shot(page, "graph" + str(width))
                     if page.evaluate("document.documentElement.scrollWidth") > width:
                         problems.append((width, r, "graph overflow"))
-        page.goto(URL + "/#compare/" + str(evidence["id"]))
+        page.goto(URL + path_for("compare/" + str(evidence["id"])))
         page.get_by_role("button", name="Changes only").click()
         expect(page.locator(".fieldCompare:not(.delta)")).to_have_count(0)
-        page.goto(URL + "/#reviews")
+        page.goto(URL + "/dashboard/reconciliation")
         page.get_by_label("Review stage").select_option("receipt")
-        page.locator(".queueGroup a[href^='#impact']").first.click()
+        page.locator(".queueGroup a[href^='/dashboard/reconciliation/']").first.click()
         page.locator(".responseLine").first.wait_for()
-        page.goto(URL + "/#impact/" + str(evidence["id"]))
+        page.goto(URL + "/dashboard/reconciliation/" + str(evidence["id"]))
         if len([r for r in data["reviews"] if r["replacement"] == evidence["id"]]) > 1:
             page.locator(".destinations button").last.click()
             expect(page.locator(".destinations button").last).to_have_attribute(
@@ -209,13 +246,13 @@ if __name__ == "__main__":
             problems.append("sq overflow")
         page.set_viewport_size(dict(width=820, height=1180))
         page.get_by_label("Menyja").click()
-        page.locator('.rail a[href="#cases"]').click()
+        page.locator('.rail a[href="/dashboard/cases"]').click()
         expect(page.locator("h1")).to_have_text("Rastet")
         page.reload()
         expect(page.locator("h1")).to_have_text("Rastet")
         shot(page, "sq")
         page = browser.new_page(viewport=dict(width=390, height=844))
-        page.goto(URL + "/#sign")
+        page.goto(URL + "/auth/login")
         page.get_by_label("Show password").click()
         expect(page.locator("input[name=password]")).to_have_attribute("type", "text")
         page.get_by_label("Hide password").click()
@@ -224,23 +261,23 @@ if __name__ == "__main__":
         page.locator("form .primary").click()
         expect(page.locator("form [role=alert]")).to_be_visible(timeout=20000)
         page.locator(".navToggle").click()
-        page.locator("header a[href='#trust']").click()
-        page.locator("footer a[href='#help']").click()
+        page.locator("header a[href='/trust']").click()
+        page.locator("footer a[href='/help']").click()
         page.locator(".guide summary").first.click()
         expect(page.locator(".guide details").first).to_have_attribute("open", "")
         login(page, "citizen")
         shot(page, "resident")
         page = browser.new_page(viewport=dict(width=1280, height=820))
         login(page, "admin")
-        page.locator(".rail a[href='#team']").click()
+        page.locator(".rail a[href='/admin/organizations']").click()
         shot(page, "admin")
         page.locator(".office h3 a").first.click()
         page.wait_for_selector(".directory")
         shot(page, "office")
-        page.goto(URL + "/#audit")
+        page.goto(URL + "/admin/audit")
         page.locator(".deskPanel").first.wait_for()
         shot(page, "security")
-        page.locator(".rail a[href='#team']").click()
+        page.locator(".rail a[href='/admin/organizations']").click()
         page.get_by_role("button", name="New organization").click()
         page.locator("dialog[open]").wait_for()
         page.keyboard.press("Escape")

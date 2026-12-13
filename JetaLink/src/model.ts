@@ -144,7 +144,7 @@ export const status = (e: Entry, all: Entry[]) =>
         : e.record.mismatch
           ? "mismatch"
           : "current";
-export const go = (to: string) => (location.hash = to);
+
 export const code = (id: number, prefix = "JL") =>
   prefix + "-" + String(id).padStart(4, "0");
 export const date = (s: string) =>
@@ -286,6 +286,7 @@ export const words: Record<string, [string, string]> = {
   team: ["Organizations", "Organizatat"],
   sign: ["Sign in", "Hyr"],
   verify: ["Verify a certificate", "Verifiko certifikatën"],
+  portal: ["My portal", "Portali im"],
   admin: ["Administrator", "Administrator"],
   civil: ["Civil registry", "Gjendja civile"],
   pension: ["Pensions", "Pensionet"],

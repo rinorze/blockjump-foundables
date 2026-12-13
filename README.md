@@ -10,6 +10,12 @@ When a public office corrects a certificate, which decisions depended on the old
 
 [Current engineering checks](JetaLink/docs/Review-matrix.md) · [Temporary HTTPS access and recovery](JetaLink/docs/Review-hosting.md) · [Reassessed case](JetaLink/review/online-resolved.png) · [Mobile verification](JetaLink/review/online-receipt.png)
 
+## React pages and direct links
+
+The interface uses React 19, TypeScript and React Router. Each page has its own component under [src/pages](JetaLink/src/pages). [The route table](JetaLink/src/pages/index.ts) uses [the same paths](JetaLink/src/routes.json) as FastAPI so a refresh opens the requested page. Old bookmarks are converted once on arrival. Unknown assets and API routes still return 404.
+
+Open [Product](http://127.0.0.1:8126/product), [Verify](http://127.0.0.1:8126/verify) or [Sign in](http://127.0.0.1:8126/auth/login). A signed-out visitor opening [Reconciliation](http://127.0.0.1:8126/dashboard/reconciliation) can sign in at that address. The server limits the data to the account’s assignments. The resident portal starts at `/portal` and local administration at `/admin`. For office onboarding, share the one-use code privately and enter it on `/auth/invite` within 30 minutes. The code stays out of URLs.
+
 ## Review the new workspace
 
 Sign in as `civil` and choose **Inspect** in Decision impact. Select either office, open **Compare versions**, then choose **Changes only**. Search across your authorized cases with Ctrl K. In **Reconciliation**, filter by review stage or office. In **Analytics**, select a verification day or filter institutional responses by office. The language dropdown offers English and Shqip.

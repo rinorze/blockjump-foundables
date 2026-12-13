@@ -1,3 +1,6 @@
+import { pathFor } from "./navigation";
+import { useGo } from "./navigation";
+import { Link } from "react-router-dom";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
   Building2,
@@ -10,7 +13,7 @@ import {
   Clock3,
   GitBranch,
 } from "lucide-react";
-import { useApp, code, status, go, type Entry, type Review } from "./model";
+import { useApp, code, status, type Entry, type Review } from "./model";
 import "./dependency.css";
 
 export function Dependency({
@@ -26,6 +29,7 @@ export function Dependency({
   focus: Review;
   outside: Entry[];
 }) {
+  const go = useGo();
   const { t, w, data: d } = useApp();
   const box = useRef<HTMLDivElement>(null),
     drag = useRef<number[]>([]);
@@ -419,10 +423,10 @@ export function Dependency({
           </small>
           <p>{current.record.body}</p>
         </div>
-        <a className="outline" href={"#entry/" + current.id}>
+        <Link className="outline" to={pathFor("entry/" + current.id)}>
           {t("Evidence & checks", "Provat dhe verifikimi")}
           <ArrowUpRight />
-        </a>
+        </Link>
       </div>
       <p className="keyNote">
         {t(

@@ -14,7 +14,7 @@ os.environ.update(
 )
 import seed
 from app import app
-from inspect_ui import login, shot, URL
+from inspect_ui import path_for, login, shot, URL
 from playwright.sync_api import sync_playwright, expect
 
 seed.setup()
@@ -50,7 +50,7 @@ def save(p, note="Officer reviewed the fictional original"):
 
 
 def view(p, route):
-    p.goto(URL + "/#" + route)
+    p.goto(URL + path_for(route))
     p.reload()
     p.wait_for_selector(".work h1")
 
@@ -94,7 +94,7 @@ with sync_playwright() as pw:
     shot(civil, "new-case")
     save(civil)
     civil.wait_for_selector(".caseGrid")
-    route = civil.url.split("#")[1]
+    route = "case/" + civil.url.rsplit("/", 1)[-1]
     button(civil, "Assign officer")
     field(civil, "target").select_option(index=1)
     save(civil, "Owner will check the file")
@@ -142,7 +142,7 @@ with sync_playwright() as pw:
     save(admin)
     resident = b.new_page(viewport=dict(width=390, height=844))
     resident.on("pageerror", lambda e: errors.append(str(e)))
-    resident.goto(URL + "/#sign")
+    resident.goto(URL + "/auth/login")
     resident.locator("input[name=handle]").fill("resident2")
     resident.locator("input[name=password]").fill(pw_local)
     resident.locator("form .primary").click()
@@ -211,7 +211,7 @@ with sync_playwright() as pw:
     button(civil, "Zoom in")
     button(civil, "Fit graph")
     shot(civil, "branches")
-    civil.locator(".trace a[href^='#compare']").click()
+    civil.locator(".trace a[href$='/compare']").click()
     civil.locator(".comparison").wait_for()
     shot(civil, "differences")
     for actor in [pension, social]:
@@ -304,19 +304,20 @@ with sync_playwright() as pw:
     admin.locator(".invite summary").click()
     admin.locator(".invite input[type=checkbox]").check()
     button(admin, "Create invitation")
-    link = admin.locator(".invite input[readonly]").input_value()
+    token = admin.locator(".invite input[readonly]").input_value()
     invited = b.new_page()
-    invited.goto(link)
+    invited.goto(URL + "/auth/invite")
+    invited.locator(".join input[name=token]").fill(token)
     invited.locator(".join input[name=handle]").fill("office.manager")
     manager_secret = secrets.token_urlsafe(17)
     invited.locator(".join input[name=password]").fill(manager_secret)
     invited.locator(".join .primary").click()
     invited.locator(".join [role=status]").wait_for()
-    invited.goto(URL + "/#sign")
+    invited.goto(URL + "/auth/login")
     invited.locator("input[name=handle]").fill("office.manager")
     invited.locator("input[name=password]").fill(manager_secret)
     invited.locator("form .primary").click()
-    invited.locator('.rail a[href="#team"]').click()
+    invited.locator('.rail a[href="/admin/organizations"]').click()
     expect(invited.locator(".office")).to_have_count(1)
     expect(invited.locator(".office")).to_contain_text("south01")
     expect(invited.get_by_role("button", name="New organization")).to_have_count(0)

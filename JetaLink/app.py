@@ -9,7 +9,8 @@ from fastapi import HTTPException
 import sqlite3
 from uuid import UUID
 from fastapi import FastAPI, Request, Response, Header, Depends
-from fastapi.responses import JSONResponse
+from pathlib import Path
+from fastapi.responses import JSONResponse, FileResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
@@ -451,6 +452,17 @@ def example():
                 "SELECT * FROM entries WHERE id IN (SELECT entry FROM examples) ORDER BY version",
             )
         ]
+
+
+def web_page():
+    return FileResponse("dist/index.html")
+
+
+# Use the same path list as React Router. Missing assets and API paths stay 404s.
+web_routes = Path(__file__).parent / "src" / "routes.json"
+for path in json.loads(web_routes.read_text(encoding="utf-8")).values():
+    route = path.replace(":id", "{id:int}").replace(":receipt", "{receipt}")
+    app.add_api_route(route, web_page, methods=["GET", "HEAD"], include_in_schema=False)
 
 
 app.mount("/", StaticFiles(directory="dist", html=True, check_dir=False), name="web")

@@ -1,3 +1,4 @@
+import { useGo } from "./navigation";
 import { useState, useRef, useEffect } from "react";
 import { X, ArrowRight } from "lucide-react";
 import {
@@ -5,7 +6,6 @@ import {
   staff,
   permissions,
   fileDigest,
-  go,
   api,
   code,
   active,
@@ -20,6 +20,7 @@ export function Forms({
   modal: Modal;
   close: () => void;
 }) {
+  const go = useGo();
   const { error, data: d, t, w, busy, run, refresh } = useApp();
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {

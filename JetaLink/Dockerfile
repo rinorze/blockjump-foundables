@@ -10,6 +10,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && useradd -m presenter && mkdir /data && chown presenter /data
 COPY app.py seed.py registry_client.py ./
+COPY src/routes.json ./src/routes.json
 COPY core core
 COPY migrations migrations
 COPY --from=web /app/dist dist

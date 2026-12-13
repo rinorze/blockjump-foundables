@@ -6,7 +6,7 @@ from pathlib import Path
 host = Path(".local/review-host.txt").read_text(encoding="ascii").strip()
 assert re.fullmatch("[a-z0-9-]+[.]trycloudflare[.]com", host)
 os.environ.update(APP_URL="https://" + host, ACCOUNTS=".local/reviewers.txt")
-from inspect_ui import login, URL, shot
+from inspect_ui import path_for, login, URL, shot
 from playwright.sync_api import sync_playwright, expect
 
 with sync_playwright() as p:
@@ -50,7 +50,7 @@ with sync_playwright() as p:
         ).status
         == 403
     )
-    civil.goto(URL + "/#reviews")
+    civil.goto(URL + "/dashboard/reconciliation")
     civil.wait_for_selector(".reviewCounts")
     civil.evaluate("window.scrollTo(0,820)")
     assert civil.locator(".rail").bounding_box()["y"] == 0
@@ -58,17 +58,18 @@ with sync_playwright() as p:
     assert civil.locator(".rail").bounding_box()["width"] < 100
     civil.get_by_label("Toggle sidebar").click()
     assert not civil.get_by_text("Aa", exact=True).count()
-    civil.goto(URL + "/#impact/" + str(r[0]["replacement"]))
+    civil.goto(URL + "/dashboard/reconciliation/" + str(r[0]["replacement"]))
     civil.locator(".viewbox").wait_for()
     shot(civil, "online-resolved")
-    civil.goto(URL + "/#entry/" + str(r[0]["source"]))
+    civil.goto(URL + "/dashboard/certificates/" + str(r[0]["source"]))
     civil.locator(".qr summary").click()
     assert civil.locator(".qr svg").count()
     with civil.expect_download() as downloaded:
         civil.get_by_role("button", name="Public receipt").click()
     receipt = json.loads(downloaded.value.path().read_text())
     assert sorted(receipt) == ["commitment", "tar", "version"]
-    shared = civil.locator(".qr a").get_attribute("href")
+    shared = civil.locator(".qr a").evaluate("link => link.href")
+    assert shared.startswith(URL + "/verify/") and "#" not in shared
     public = b.new_page(viewport=dict(width=390, height=844))
     public.set_default_timeout(60000)
     public.goto(shared)
@@ -98,7 +99,7 @@ with sync_playwright() as p:
         dict(name="bad.json", mimeType="application/json", buffer=b"bad")
     )
     public.locator(".toast.error").wait_for()
-    public.goto(URL + "/#home")
+    public.goto(URL + "/")
     public.locator(".hero").wait_for()
     public.locator(".languages summary").click()
     public.keyboard.press("ArrowDown")
@@ -118,8 +119,9 @@ with sync_playwright() as p:
         "trust",
         "how",
     ]:
-        public.goto(URL + "/#" + url)
-        public.wait_for_timeout(250)
+        public.goto(URL + path_for(url))
+        public.locator("main h1").first.wait_for()
+        assert "#" not in public.url
         assert public.evaluate("document.documentElement.scrollWidth<=innerWidth"), url
     civil.get_by_role("button", name="Sign out", exact=True).click()
     civil.wait_for_selector("input[name=handle]")

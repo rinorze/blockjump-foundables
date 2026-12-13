@@ -18,10 +18,28 @@ import {
   ChevronRight,
   LoaderCircle,
 } from "lucide-react";
-import { api, C, words, go, canCreate, type Work } from "./model";
-import { Logo, Public } from "./Public";
+import { api, C, words, canCreate, type Work } from "./model";
+import { Logo } from "./Public";
 import { Forms, type Modal } from "./Forms";
-import { Workspace } from "./Workspace";
+import { Header, Footer } from "./Landing";
+import {
+  paths,
+  pathFor,
+  useGo,
+  workspaceFor,
+  upgradeBookmark,
+} from "./navigation";
+import {
+  createBrowserRouter,
+  RouterProvider,
+  Outlet,
+  useLocation,
+  useMatches,
+  Link,
+  Navigate,
+} from "react-router-dom";
+import { pages } from "./pages";
+import SignIn from "./pages/auth/SignIn";
 import "@fontsource-variable/manrope";
 import "@fontsource-variable/source-serif-4/wght-italic.css";
 import "./style.css";
@@ -37,21 +55,19 @@ import {
 } from "lucide-react";
 import { ChevronDown, Globe2, ChartNoAxesCombined } from "lucide-react";
 
-const getRoute = () => {
-  const path = location.hash.slice(1);
-  if (path === "portal") return "dashboard";
-  if (path === "admin") return "team";
-  if (path === "status") return "monitor";
-  return path || "home";
-};
 function App() {
   const [sq, lang] = useState(localStorage.lang === "sq"),
     [compact, fold] = useState(localStorage.rail === "small");
   const t = (en: string, al: string) => (sq ? al : en),
     w = (key: string) =>
       (words[key] || words[key.replace(/^did_/, "")])?.[+sq] || key;
-  const [route, navigate] = useState(getRoute),
-    [page, num] = route.split("/");
+  const { pathname, search } = useLocation();
+  const route = pathname + search;
+  const go = useGo();
+  const { page, pub } = useMatches().at(-1)!.handle as {
+    page: string;
+    pub: boolean;
+  };
   const [d, set] = useState<Work>(),
     [mode, modeSet] = useState(""),
     [registry, status] = useState(""),
@@ -60,27 +76,7 @@ function App() {
     [msg, say] = useState(""),
     [drawer, toggle] = useState(false),
     [modal, display] = useState<Modal>();
-  const live = mode === "live",
-    pub = [
-      "home",
-      "how",
-      "verify",
-      "pilot",
-      "sign",
-      "residents",
-      "institutions",
-      "help",
-      "trust",
-      "product",
-      "solutions",
-      "developers",
-      "about",
-      "contact",
-      "privacy",
-      "terms",
-      "monitor",
-      "accept",
-    ].includes(page);
+  const live = mode === "live";
   async function refresh() {
     set(await api("work"));
   }
@@ -119,26 +115,25 @@ function App() {
       if (window.innerWidth > 960) toggle(false);
     };
     window.addEventListener("resize", resize);
-    const onNav = () => {
-      navigate(getRoute());
-      toggle(false);
-      display(undefined);
-      fail("");
-      window.scrollTo(0, 0);
-    };
-    addEventListener("hashchange", onNav);
     Promise.all([api("health"), api("work").catch(() => undefined)])
       .then(([h, data]) => {
         modeSet(h.mode);
         set(data);
-        diagnostics();
       })
       .catch(() => fail(w("connection")));
     return () => {
-      removeEventListener("hashchange", onNav);
       window.removeEventListener("resize", resize);
     };
   }, []);
+  useEffect(() => {
+    toggle(false);
+    display(undefined);
+    fail("");
+    window.scrollTo(0, 0);
+  }, [route]);
+  useEffect(() => {
+    if (d && !pub && !registry) diagnostics();
+  }, [d?.user.id, pub]);
   // Refresh between offices without replacing an open form or its revision.
   useEffect(() => {
     if (!d || modal || busy || pub) return;
@@ -241,6 +236,19 @@ function App() {
         )}
       </main>
     );
+  const enter = workspaceFor(d?.user.role);
+  if (d && page === "dashboard" && enter !== "dashboard")
+    return <Navigate replace to={pathFor(enter)} />;
+  const denied =
+    d &&
+    ((["admin", "audit"].includes(page) && d.user.role !== "admin") ||
+      (["office", "team"].includes(page) &&
+        d.user.role !== "admin" &&
+        !d.user.manager) ||
+      (["directory", "people"].includes(page) && !canCreate(d.user)) ||
+      (["network", "registry", "insights"].includes(page) &&
+        d.user.role === "citizen") ||
+      (["portal", "documents"].includes(page) && d.user.role !== "citizen"));
   const links: Record<string, typeof Bell> = {
     dashboard: LayoutDashboard,
     cases: FolderOpen,
@@ -268,7 +276,9 @@ function App() {
             ? "reviews"
             : ["entry", "compare"].includes(page)
               ? "certificates"
-              : page;
+              : ["admin", "portal"].includes(page)
+                ? "dashboard"
+                : page;
   return (
     <C.Provider
       value={{
@@ -287,11 +297,17 @@ function App() {
       }}
     >
       {pub || !d ? (
-        <Public
-          language={<>{language}</>}
-          logged={!!d}
-          page={pub ? page : "sign"}
-        />
+        <div className="public">
+          <Header
+            page={pub ? page : "sign"}
+            enter={enter}
+            language={language}
+          />
+          <main className="wrap">
+            {pub ? <Outlet key={route} /> : <SignIn />}
+          </main>
+          <Footer />
+        </div>
       ) : (
         <div
           className={
@@ -325,7 +341,11 @@ function App() {
                 <X />
               </button>
             </div>
-            <a href="#settings" title={d.user.organization} className="account">
+            <Link
+              to={paths.settings}
+              title={d.user.organization}
+              className="account"
+            >
               <span className="avatar">{d.user.handle[0].toUpperCase()}</span>
               <div>
                 <b>{d.user.organization}</b>
@@ -333,7 +353,7 @@ function App() {
                   {d.user.handle} · {w(d.user.role)}
                 </small>
               </div>
-            </a>
+            </Link>
             <nav>
               {Object.entries(links).map(([k, I]) => {
                 const n =
@@ -344,26 +364,30 @@ function App() {
                         d.issues.filter((x) => !x.resolved).length
                       : 0;
                 return (
-                  <a
+                  <Link
                     key={k}
                     title={w(k)}
                     aria-label={w(k)}
-                    href={"#" + k}
+                    to={pathFor(k === "dashboard" ? enter : k)}
                     onClick={() => toggle(false)}
                     aria-current={k === selected ? "page" : undefined}
                   >
                     <I />
                     <span>{w(k)}</span>
                     {!!n && <b>{n}</b>}
-                  </a>
+                  </Link>
                 );
               })}
             </nav>
             <div className="railbottom">
-              <a href="#verify" title={w("verify")} aria-label={w("verify")}>
+              <Link
+                to={paths.verify}
+                title={w("verify")}
+                aria-label={w("verify")}
+              >
                 <ShieldCheck />
                 <span>{w("verify")}</span>
-              </a>
+              </Link>
               <button
                 aria-label={t("Sign out", "Dil")}
                 title={t("Sign out", "Dil")}
@@ -417,13 +441,13 @@ function App() {
                 <Menu />
               </button>
               <span className="crumb">
-                <a href="#dashboard">
+                <Link to={pathFor(enter)}>
                   {d.user.role === "citizen"
                     ? t("My portal", "Portali im")
                     : d.user.role === "admin"
                       ? t("Administration", "Administrimi")
                       : d.user.organization}
-                </a>
+                </Link>
                 <ChevronRight />
                 {w(selected)}
               </span>
@@ -435,10 +459,14 @@ function App() {
                 · {t("Fictional", "Imagjinar")}
               </span>
 
-              <a className="icon bell" href="#alerts" aria-label={w("alerts")}>
+              <Link
+                className="icon bell"
+                to={paths.alerts}
+                aria-label={w("alerts")}
+              >
                 <Bell />
                 {!!d.alerts.find((a) => !a.seen) && <i />}
-              </a>
+              </Link>
               {language}
               <details
                 className="languages"
@@ -458,10 +486,12 @@ function App() {
                   <UserRound />
                 </summary>
                 <div>
-                  <a href="#settings">
+                  <Link to={paths.settings}>
                     {d.user.handle} · {w("settings")}
-                  </a>
-                  <a href="#sign">{t("Switch account", "Ndërro llogarinë")}</a>
+                  </Link>
+                  <Link to={paths.sign}>
+                    {t("Switch account", "Ndërro llogarinë")}
+                  </Link>
                   <button
                     onClick={() =>
                       run(async () => {
@@ -490,11 +520,13 @@ function App() {
               </button>
             </div>
             <main className="work">
-              <Workspace
-                key={route + "-" + d.user.id}
-                page={page}
-                id={Number(num)}
-              />
+              {denied ? (
+                <p className="notice" role="alert">
+                  {w("forbidden")}
+                </p>
+              ) : (
+                <Outlet key={route + "-" + d.user.id} />
+              )}
             </main>
           </div>
         </div>
@@ -527,4 +559,9 @@ function App() {
     </C.Provider>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+
+upgradeBookmark();
+const router = createBrowserRouter([{ Component: App, children: pages }]);
+createRoot(document.getElementById("root")!).render(
+  <RouterProvider router={router} />,
+);

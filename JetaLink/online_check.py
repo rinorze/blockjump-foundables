@@ -6,7 +6,7 @@ import os, re, secrets, uuid, json
 host = Path(".local/review-host.txt").read_text(encoding="ascii").strip()
 assert re.fullmatch("[a-z0-9-]+[.]trycloudflare[.]com", host)
 os.environ.update(APP_URL="https://" + host, ACCOUNTS=".local/reviewers.txt")
-from inspect_ui import login, URL, shot
+from inspect_ui import path_for, login, URL, shot
 from playwright.sync_api import sync_playwright, expect
 
 
@@ -24,7 +24,7 @@ def save(p, s="Checked fictional visit record"):
 
 
 def view(p, route):
-    p.goto(URL + "/#" + route)
+    p.goto(URL + path_for(route))
     p.reload()
     p.wait_for_selector(".work h1")
     assert p.evaluate("document.documentElement.scrollWidth<=innerWidth")
@@ -67,9 +67,9 @@ with sync_playwright() as pw:
     assert public.request.get(URL + "/docs").status == 404
     assert public.request.get(URL + "/openapi.json").status == 404
     assert public.request.get(URL + "/api/health").json()["environment"] == "review"
-    public.locator("header a[href='#developers']").click()
+    public.locator("header a[href='/developers']").click()
     public.locator(".devPanel").wait_for()
-    public.locator("header a[href='#verify']").click()
+    public.locator("header a[href='/verify']").click()
     click(public, "Load example v1")
     click(public, "Check integrity")
     expect(public.locator(".proof h3")).to_have_text("Integrity matched", timeout=50000)
@@ -107,7 +107,7 @@ with sync_playwright() as pw:
         box.check()
     save(civil)
     civil.wait_for_selector(".caseGrid")
-    route = civil.url.split("#")[1]
+    route = "case/" + civil.url.rsplit("/", 1)[-1]
     cid = int(route.split("/")[1])
     click(civil, "Issue certificate")
     civil.locator("dialog [name=kind]").select_option("residence")
