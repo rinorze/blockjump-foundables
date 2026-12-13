@@ -10,3 +10,6 @@
 **/__pycache__
 !registry_client.py
 !migrations
+!practice.py
+!cloud.py
+!Dockerfile.cloud

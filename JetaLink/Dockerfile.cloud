@@ -1,0 +1,25 @@
+FROM node:22-bookworm AS web
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY src src
+COPY build.mjs tsconfig.json ./
+RUN npm run build
+FROM ghcr.io/compellio/dcap-web@sha256:669f9feea1c933cd965dba083539199bd2d40cd6667c8153e91dce1445d3b2fc AS registry
+FROM ghcr.io/foundry-rs/foundry@sha256:043752653d5be351c71709091b3db97c4421c907eb40ea294195e7f532aadf46 AS chain
+FROM mcr.microsoft.com/dotnet/aspnet:8.0-bookworm-slim AS dotnet
+FROM python:3.12-slim-bookworm
+WORKDIR /app
+COPY --from=dotnet /usr/share/dotnet /usr/share/dotnet
+COPY --from=registry /app /opt/registry
+COPY --from=chain /usr/local/bin/anvil /usr/local/bin/anvil
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt 'psycopg[binary]==3.2.13' && useradd --create-home reviewer && mkdir /data /app/.local && chown reviewer /data /app/.local && /usr/local/bin/anvil --version
+COPY --from=web /app/dist dist
+COPY src/routes.json ./src/routes.json
+COPY core core
+COPY migrations migrations
+COPY app.py practice.py registry_client.py seed.py cloud.py ./
+ENV APP_ENV=review REGISTRY_MODE=live DB_PATH=.local/site.sqlite PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 DOTNET_gcServer=0 DOTNET_PROCESSOR_COUNT=1
+USER reviewer
+CMD ["python", "cloud.py"]

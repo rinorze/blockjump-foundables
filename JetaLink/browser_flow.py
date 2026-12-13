@@ -76,6 +76,7 @@ with sync_playwright() as pw:
 
     def user(role, width=1360):
         p = b.new_page(viewport=dict(width=width, height=920))
+        p.add_init_script("if (!localStorage.lang) localStorage.lang='en'")
         p.on("pageerror", lambda e: errors.append(str(e)))
         p.set_default_timeout(45000)
         login(p, role)
@@ -141,6 +142,7 @@ with sync_playwright() as pw:
     field(admin, "person").select_option(index=1)
     save(admin)
     resident = b.new_page(viewport=dict(width=390, height=844))
+    resident.add_init_script("if (!localStorage.lang) localStorage.lang='en'")
     resident.on("pageerror", lambda e: errors.append(str(e)))
     resident.goto(URL + "/auth/login")
     resident.locator("input[name=handle]").fill("resident2")
@@ -306,6 +308,7 @@ with sync_playwright() as pw:
     button(admin, "Create invitation")
     token = admin.locator(".invite input[readonly]").input_value()
     invited = b.new_page()
+    invited.add_init_script("if (!localStorage.lang) localStorage.lang='en'")
     invited.goto(URL + "/auth/invite")
     invited.locator(".join input[name=token]").fill(token)
     invited.locator(".join input[name=handle]").fill("office.manager")

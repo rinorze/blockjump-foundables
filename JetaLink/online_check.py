@@ -45,6 +45,7 @@ with sync_playwright() as pw:
 
     def user(role, width=1366):
         p = b.new_page(viewport=dict(width=width, height=810))
+        p.add_init_script("if (!localStorage.lang) localStorage.lang='en'")
         p.set_default_timeout(65000)
         p.on("pageerror", lambda e: errors.append(str(e)))
         login(p, role)
@@ -56,6 +57,7 @@ with sync_playwright() as pw:
         return p
 
     public = b.new_page()
+    public.add_init_script("if (!localStorage.lang) localStorage.lang='en'")
     public.set_default_timeout(60000)
     r = public.goto(URL)
     assert (
@@ -67,7 +69,7 @@ with sync_playwright() as pw:
     assert public.request.get(URL + "/docs").status == 404
     assert public.request.get(URL + "/openapi.json").status == 404
     assert public.request.get(URL + "/api/health").json()["environment"] == "review"
-    public.locator("header a[href='/developers']").click()
+    public.locator("footer a[href='/developers']").click()
     public.locator(".devPanel").wait_for()
     public.locator("header a[href='/verify']").click()
     click(public, "Load example v1")

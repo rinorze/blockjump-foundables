@@ -21,8 +21,8 @@ import registry_client as reg
 store.migrate()
 review = store.ENV == "review"
 origin = os.getenv("JL_PUBLIC_HOST", "")
-if review and not re.fullmatch(r"[a-z0-9-]+\.trycloudflare\.com", origin):
-    raise RuntimeError("Review requires the exact tunnel hostname")
+if review and not re.fullmatch(r"[a-z0-9-]+\.(?:trycloudflare|onrender)\.com", origin):
+    raise RuntimeError("Review requires the exact HTTPS hostname")
 app = FastAPI(
     openapi_url=None if review or store.ENV == "pilot" else "/openapi.json",
     title="JetaLink Reconcile",

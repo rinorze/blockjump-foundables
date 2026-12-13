@@ -147,9 +147,14 @@ export const status = (e: Entry, all: Entry[]) =>
 
 export const code = (id: number, prefix = "JL") =>
   prefix + "-" + String(id).padStart(4, "0");
+const LOCALES: Record<string, string> = {
+  en: "en-GB",
+  sq: "sq-AL",
+  sr: "sr-Latn-RS",
+};
 export const date = (s: string) =>
   new Date(s).toLocaleDateString(
-    document.documentElement.lang === "sq" ? "sq-AL" : "en-GB",
+    LOCALES[document.documentElement.lang.slice(0, 2)] || "en-GB",
     { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" },
   );
 export const time = (s: string) =>
@@ -201,6 +206,7 @@ export type Context = {
   data: Work;
   t: (en: string, sq: string) => string;
   w: (key: string) => string;
+  lang: string;
   open: Open;
   refresh: () => Promise<void>;
   busy: boolean;

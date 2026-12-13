@@ -36,6 +36,7 @@ def login(page, role, path="/auth/login"):
 
 def check_navigation(browser):
     page = browser.new_page()
+    page.add_init_script("if (!localStorage.lang) localStorage.lang='en'")
     page.goto(URL + "/#product")
     expect(page).to_have_url(URL + "/product")
     page.locator('header a[href="/solutions"]').click()
@@ -76,6 +77,7 @@ if __name__ == "__main__":
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="chrome")
         page = browser.new_page(viewport={"width": 1440, "height": 920})
+        page.add_init_script("if (!localStorage.lang) localStorage.lang='en'")
         problems = []
         page.on("pageerror", lambda e: problems.append(str(e)))
         cdp = page.context.new_cdp_session(page)
@@ -252,6 +254,7 @@ if __name__ == "__main__":
         expect(page.locator("h1")).to_have_text("Rastet")
         shot(page, "sq")
         page = browser.new_page(viewport=dict(width=390, height=844))
+        page.add_init_script("if (!localStorage.lang) localStorage.lang='en'")
         page.goto(URL + "/auth/login")
         page.get_by_label("Show password").click()
         expect(page.locator("input[name=password]")).to_have_attribute("type", "text")
@@ -261,13 +264,18 @@ if __name__ == "__main__":
         page.locator("form .primary").click()
         expect(page.locator("form [role=alert]")).to_be_visible(timeout=20000)
         page.locator(".navToggle").click()
-        page.locator("header a[href='/trust']").click()
+        expect(
+            page.locator("header a[href='/trust'],header a[href='/developers']")
+        ).to_have_count(0)
+        page.locator("header a[href='/product']").click()
+        page.locator("footer a[href='/trust']").click()
         page.locator("footer a[href='/help']").click()
         page.locator(".guide summary").first.click()
         expect(page.locator(".guide details").first).to_have_attribute("open", "")
         login(page, "citizen")
         shot(page, "resident")
         page = browser.new_page(viewport=dict(width=1280, height=820))
+        page.add_init_script("if (!localStorage.lang) localStorage.lang='en'")
         login(page, "admin")
         page.locator(".rail a[href='/admin/organizations']").click()
         shot(page, "admin")

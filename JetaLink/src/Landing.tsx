@@ -61,15 +61,7 @@ export function Header({
 }) {
   const { w, t } = useApp();
   const [show, set] = useState(false);
-  const links = [
-    "product",
-    "solutions",
-    "how",
-    "verify",
-    "developers",
-    "pilot",
-    "trust",
-  ];
+  const links = ["product", "solutions", "how", "verify", "pilot"];
   return (
     <header
       onKeyDown={(e) => {

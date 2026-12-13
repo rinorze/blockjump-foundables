@@ -19,6 +19,7 @@ import {
   LoaderCircle,
 } from "lucide-react";
 import { api, C, words, canCreate, type Work } from "./model";
+import { sr } from "./serbian";
 import { Logo } from "./Public";
 import { Forms, type Modal } from "./Forms";
 import { Header, Footer } from "./Landing";
@@ -56,11 +57,23 @@ import {
 import { ChevronDown, Globe2, ChartNoAxesCombined } from "lucide-react";
 
 function App() {
-  const [sq, lang] = useState(localStorage.lang === "sq"),
+  type Lang = "en" | "sq" | "sr";
+  const saved = localStorage.lang;
+  const [lang, setLang] = useState<Lang>(
+      saved === "en" || saved === "sr" ? saved : "sq",
+    ),
     [compact, fold] = useState(localStorage.rail === "small");
-  const t = (en: string, al: string) => (sq ? al : en),
-    w = (key: string) =>
-      (words[key] || words[key.replace(/^did_/, "")])?.[+sq] || key;
+  const t = (en: string, al: string) =>
+      lang === "sq" ? al : lang === "sr" ? (sr[en] ?? en) : en,
+    w = (key: string) => {
+      const pair = words[key] || words[key.replace(/^did_/, "")];
+      if (!pair) return key;
+      return lang === "sq"
+        ? pair[1]
+        : lang === "sr"
+          ? (sr[pair[0]] ?? pair[0])
+          : pair[0];
+    };
   const { pathname, search } = useLocation();
   const route = pathname + search;
   const go = useGo();
@@ -163,14 +176,14 @@ function App() {
       clearInterval(timer);
       window.removeEventListener("focus", sync);
     };
-  }, [d?.user.id, modal, busy, pub, sq]);
+  }, [d?.user.id, modal, busy, pub, lang]);
   useEffect(() => {
-    document.documentElement.lang = sq ? "sq" : "en";
+    document.documentElement.lang = lang === "sr" ? "sr-Latn" : lang;
     document.title =
       page === "home" ? "JetaLink · Foundables" : w(page) + " · JetaLink";
-    localStorage.lang = sq ? "sq" : "en";
+    localStorage.lang = lang;
     localStorage.rail = compact ? "small" : "wide";
-  }, [route, sq, compact]);
+  }, [route, lang, compact]);
   useEffect(() => {
     if (drawer)
       document.querySelector<HTMLButtonElement>(".brandrow button")?.focus();
@@ -178,7 +191,7 @@ function App() {
   const language = (
     <details
       className="languages"
-      key={route + "-" + sq}
+      key={route + "-" + lang}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget))
           e.currentTarget.open = false;
@@ -194,31 +207,44 @@ function App() {
           const choices = Array.from(
             e.currentTarget.querySelectorAll("button"),
           );
-          choices[
-            (choices.indexOf(document.activeElement as HTMLButtonElement) + 1) %
-              2
-          ].focus();
+          const selected = choices.indexOf(
+            document.activeElement as HTMLButtonElement,
+          );
+          const step = e.key === "ArrowDown" ? 1 : -1;
+          const index =
+            selected < 0
+              ? step > 0
+                ? 0
+                : choices.length - 1
+              : (selected + step + choices.length) % choices.length;
+          choices[index].focus();
         }
       }}
     >
       <summary aria-label={t("Language", "Gjuha")}>
         <Globe2 />
-        {sq ? "SQ" : "EN"}
+        {lang.toUpperCase()}
         <ChevronDown />
       </summary>
       <div>
-        {["English", "Shqip"].map((s, i) => (
+        {(
+          [
+            ["English", "en"],
+            ["Shqip", "sq"],
+            ["Srpski", "sr"],
+          ] as const
+        ).map(([s, code]) => (
           <button
-            key={s}
-            lang={i ? "sq" : "en"}
-            aria-pressed={!!i === sq}
+            key={code}
+            lang={code === "sr" ? "sr-Latn" : code}
+            aria-pressed={code === lang}
             onClick={(e) => {
-              lang(!!i);
+              setLang(code);
               e.currentTarget.closest("details")!.open = false;
             }}
           >
             {s}
-            {!!i === sq && <Check />}
+            {code === lang && <Check />}
           </button>
         ))}
       </div>
@@ -286,6 +312,7 @@ function App() {
         error,
         t,
         w,
+        lang,
         open: (a, cid, id) => {
           fail("");
           display({ a, cid, id });

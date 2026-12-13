@@ -12,6 +12,7 @@ from playwright.sync_api import sync_playwright, expect
 with sync_playwright() as p:
     b = p.chromium.launch(channel="chrome")
     civil = b.new_page(viewport=dict(width=1366, height=681))
+    civil.add_init_script("if (!localStorage.lang) localStorage.lang='en'")
     civil.set_default_timeout(60000)
     assert civil.request.get(URL + "/api/health").json() == dict(
         ok=True, mode="live", environment="review"
@@ -71,6 +72,7 @@ with sync_playwright() as p:
     shared = civil.locator(".qr a").evaluate("link => link.href")
     assert shared.startswith(URL + "/verify/") and "#" not in shared
     public = b.new_page(viewport=dict(width=390, height=844))
+    public.add_init_script("if (!localStorage.lang) localStorage.lang='en'")
     public.set_default_timeout(60000)
     public.goto(shared)
 
