@@ -45,5 +45,6 @@
   "issued": "/dashboard/issuance/:id",
   "authority": "/dashboard/authority",
   "wallet": "/portal/wallet",
-  "register": "/institutions"
+  "register": "/institutions",
+  "security": "/account/security"
 }

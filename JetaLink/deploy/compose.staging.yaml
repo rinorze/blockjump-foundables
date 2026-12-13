@@ -1,0 +1,47 @@
+# Staging: the application only. The Registry (DCAP.Web), the JSON-RPC endpoint, PostgreSQL, the
+# signer and the identity provider are external, reached over HTTPS or TLS. No Anvil, no seed.
+# Staging uses a public testnet; production uses a different chain, database, keys and hostname.
+#   cp deploy/.env.staging.example deploy/.env.staging   # fill values from the secret manager; never commit
+#   JL_IMAGE=ghcr.io/OWNER/jetalink@sha256:... docker compose -f deploy/compose.staging.yaml --env-file deploy/.env.staging up -d
+# Place a TLS-terminating reverse proxy in front (it must set X-Forwarded-Proto and the Host header)
+# and set FORWARDED_ALLOW_IPS to that proxy's address.
+name: jl-staging
+services:
+  app:
+    image: ${JL_IMAGE:?set JL_IMAGE to an immutable image reference (digest)}
+    env_file:
+      - path: .env.staging
+        required: true
+    environment:
+      APP_ENV: staging
+      REGISTRY_MODE: live
+      JL_CHECKPOINT_DIR: /var/lib/jetalink/checkpoints
+    ports:
+      - "127.0.0.1:${JL_APP_PORT:-8126}:8126"
+    volumes:
+      - checkpoints:/var/lib/jetalink/checkpoints
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: 1.0
+    restart: unless-stopped
+    stop_grace_period: 40s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u,sys; sys.exit(0 if u.urlopen('http://127.0.0.1:8126/api/health',timeout=3).status==200 else 1)"]
+      interval: 15s
+      timeout: 4s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "10"
+
+volumes:
+  checkpoints:

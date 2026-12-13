@@ -1,0 +1,40 @@
+# Disposable DCAP.Web Registry plus a local Anvil chain, for integration tests and development.
+# Pinned by digest. The Anvil account is the publicly published fixture: any funds on a real
+# network would be lost. Never point staging or production at this stack.
+# Required: LOCAL_ANVIL_FIXTURE (see .github/workflows/registry-integration.yml, or start_registry.py).
+# Host ports are offset so this stack can run beside the original registry/compose.yaml.
+#   LOCAL_ANVIL_FIXTURE=0x... docker compose -f deploy/compose.registry.yaml up -d
+#   TAR_URL=http://127.0.0.1:18080/api/v1/TAR RPC_URL=http://127.0.0.1:18545 TEST_LIVE=1 pytest tests/test_registry_live.py
+name: jl-registry
+services:
+  registry-api:
+    image: ghcr.io/compellio/dcap-web@sha256:669f9feea1c933cd965dba083539199bd2d40cd6667c8153e91dce1445d3b2fc
+    depends_on:
+      ethereum:
+        condition: service_started
+    ports:
+      - "127.0.0.1:${JL_REGISTRY_PORT:-18080}:8080"
+    environment:
+      DCAP__PrivateKey: ${LOCAL_ANVIL_FIXTURE:?set LOCAL_ANVIL_FIXTURE to the public Anvil fixture key}
+      DCAP__BlockchainUrl: http://ethereum:8545/
+      DCAP__BlockchainId: 31337
+      DCAP__UriPrefix: https://registry.example.com/
+      ASPNETCORE_ENVIRONMENT: Development
+    volumes:
+      - registry-data:/data
+    stop_grace_period: 30s
+
+  ethereum:
+    image: ghcr.io/foundry-rs/foundry@sha256:043752653d5be351c71709091b3db97c4421c907eb40ea294195e7f532aadf46
+    entrypoint: ["anvil"]
+    command: ["--host", "0.0.0.0", "--state", "/state/anvil.json", "--preserve-historical-states"]
+    user: root
+    ports:
+      - "127.0.0.1:${JL_CHAIN_PORT:-18545}:8545"
+    volumes:
+      - anvil-state:/state
+    stop_grace_period: 30s
+
+volumes:
+  registry-data:
+  anvil-state:

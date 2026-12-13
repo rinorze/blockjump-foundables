@@ -6,6 +6,7 @@ import {
   UserCog,
   Plus,
   Link2,
+  KeyRound,
 } from "lucide-react";
 import { api, date, useApp } from "../model";
 import {
@@ -36,6 +37,12 @@ type Inst = {
   }[];
 };
 type Me = { user: { id: number }; roles: Role[] };
+type Audit = {
+  level: string;
+  checkpoints: number;
+  intact: boolean;
+  problems: string[];
+};
 type Chain = Record<
   string,
   { rows: number; intact: boolean; first_broken: number | null; head: string }
@@ -73,7 +80,7 @@ export default function Authority() {
       r.role,
     ),
   );
-  const chain = useV1<Chain>(auditor ? "audit/integrity" : null);
+  const chain = useV1<Audit>(auditor ? "audit/verification" : null);
   const typeName = (c: string) =>
     label(catalog.data?.find((x) => x.code === c)?.names) || c;
   // Types this reviewer's authority may decide, and the institution kinds that may hold them.
@@ -117,27 +124,55 @@ export default function Authority() {
         <div
           className={
             "nl-banner " +
-            (Object.values(chain.data).every((c) => c.intact) ? "good" : "bad")
+            (chain.data.intact
+              ? chain.data.level === "independent"
+                ? "good"
+                : "warn"
+              : "bad")
           }
+          role="status"
         >
           <ShieldCheck />
-          {Object.values(chain.data).every((c) => c.intact)
-            ? t(
-                "Audit chains intact:",
-                "Zinxhirët e auditimit janë të paprekur:",
-              ) +
-              " " +
-              Object.values(chain.data)
-                .map((c) => c.rows)
-                .join(" + ") +
-              " " +
-              t("records recomputed.", "regjistrime u rillogaritën.")
-            : t(
-                "An audit chain is broken. Investigate before relying on the history.",
-                "Një zinxhir auditimi është i prishur. Hetoni para se të mbështeteni te historiku.",
-              )}
+          <span>
+            {!chain.data.intact
+              ? t(
+                  "The audit trail does not match its records: ",
+                  "Gjurma e auditimit nuk përputhet me regjistrimet: ",
+                ) + chain.data.problems.join("; ")
+              : chain.data.level === "independent"
+                ? t(
+                    "Audit trail independently verified against ",
+                    "Gjurma e auditimit u verifikua në mënyrë të pavarur kundrejt ",
+                  ) +
+                  chain.data.checkpoints +
+                  t(
+                    " signed checkpoints.",
+                    " pikave të kontrollit të nënshkruara.",
+                  )
+                : t(
+                    "Local hash-chain check only: no signed checkpoint exists yet, so this is not independent verification.",
+                    "Vetëm kontroll lokal i zinxhirit: nuk ka ende pikë kontrolli të nënshkruar, pra kjo nuk është verifikim i pavarur.",
+                  )}
+            {(platform || roles.some((r) => r.role === "platform_auditor")) && (
+              <button
+                className="outline"
+                style={{ marginLeft: 12 }}
+                onClick={() =>
+                  api("v1/audit/checkpoints", {})
+                    .then(chain.reload)
+                    .catch(() => window.dispatchEvent(new Event("jl-stepup")))
+                }
+              >
+                {t(
+                  "Create signed checkpoint",
+                  "Krijo pikë kontrolli të nënshkruar",
+                )}
+              </button>
+            )}
+          </span>
         </div>
       )}
+      {admins.length > 0 && <DataRequests />}
       {platform && <Register reload={list.reload} parents={list.data || []} />}
       <div className="nl-instlist">
         {relevant.map((i) => (
@@ -455,6 +490,7 @@ function InstitutionCard({
         </form>
       )}
       {admin && <Members iid={i.id} />}
+      {admin && <SigningIdentities iid={i.id} />}
     </article>
   );
 }
@@ -515,5 +551,169 @@ function Members({ iid }: { iid: number }) {
         ))}
       </ul>
     </div>
+  );
+}
+
+type Identity = {
+  id: number;
+  provider: string;
+  public_key: string;
+  qualified: number;
+  status: string;
+  created: string;
+  revoked: string | null;
+  revocation_reason: string | null;
+};
+
+function SigningIdentities({ iid }: { iid: number }) {
+  const { t } = useApp();
+  const list = useV1<Identity[]>("institutions/" + iid + "/signing-identities");
+  const { act, busy, error } = useAct();
+  const [why, setWhy] = useState<Record<number, string>>({});
+  if (!list.data) return null;
+  return (
+    <div className="nl-members">
+      <h3>
+        <KeyRound /> {t("Signing identity", "Identiteti i nënshkrimit")}
+      </h3>
+      <p className="nl-hint">
+        {t(
+          "Each credential version is sealed with this institution's own key. The key is held by a signing provider, never in the database. A seal here is not a qualified electronic signature unless a trust-service provider certifies it.",
+          "Çdo version kredenciali vuloset me çelësin e vetë institucionit. Çelësi mbahet nga një ofrues nënshkrimi, kurrë në bazën e të dhënave. Vula këtu nuk është nënshkrim elektronik i kualifikuar nëse nuk e çertifikon një ofrues shërbimesh besimi.",
+        )}
+      </p>
+      {error && <p className="nl-errortext">{error}</p>}
+      <ul className="nl-plain">
+        {list.data.map((k) => (
+          <li key={k.id}>
+            <span>
+              <Chip
+                s={
+                  k.status === "rotated"
+                    ? "superseded"
+                    : k.status === "active"
+                      ? "active"
+                      : "revoked"
+                }
+              />{" "}
+              {k.provider} · <code>{k.public_key.slice(0, 12)}…</code>
+              <small>
+                {k.qualified
+                  ? t(
+                      "Certified as qualified by its provider",
+                      "I çertifikuar si i kualifikuar nga ofruesi",
+                    )
+                  : t("Not qualified", "Jo i kualifikuar")}
+              </small>
+            </span>
+            {k.status === "active" && (
+              <span className="nl-inline">
+                <input
+                  aria-label={t("Reason", "Arsyeja")}
+                  placeholder={t("Reason to revoke", "Arsyeja e revokimit")}
+                  value={why[k.id] || ""}
+                  onChange={(e) => setWhy({ ...why, [k.id]: e.target.value })}
+                />
+                <button
+                  className="outline"
+                  disabled={busy || (why[k.id] || "").length < 8}
+                  onClick={() =>
+                    act(() =>
+                      api(
+                        "v1/institutions/" +
+                          iid +
+                          "/signing-identities/" +
+                          k.id +
+                          "/revoke",
+                        { reason: why[k.id] },
+                      ),
+                    ).then(list.reload)
+                  }
+                >
+                  {t("Revoke", "Revoko")}
+                </button>
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+      <button
+        className="outline"
+        disabled={busy}
+        onClick={() =>
+          act(() =>
+            api("v1/institutions/" + iid + "/signing-identities", {}),
+          ).then(list.reload)
+        }
+      >
+        {t("Create or rotate key", "Krijo ose rrotullo çelësin")}
+      </button>
+    </div>
+  );
+}
+
+type Req = {
+  id: number;
+  kind: string;
+  body: string;
+  state: string;
+  decision: string | null;
+  created: string;
+  holder_ref: string;
+};
+
+function DataRequests() {
+  const { t } = useApp();
+  const list = useV1<Req[]>("data-requests");
+  const { act, busy, error } = useAct();
+  const [why, setWhy] = useState<Record<number, string>>({});
+  const open = (list.data || []).filter(
+    (r) => !["fulfilled", "refused"].includes(r.state),
+  );
+  if (!open.length) return null;
+  return (
+    <section className="nl-card">
+      <h2>
+        {t("Data requests from holders", "Kërkesa për të dhëna nga mbajtësit")}
+      </h2>
+      {error && <p className="nl-errortext">{error}</p>}
+      <ul className="nl-plain">
+        {open.map((r) => (
+          <li key={r.id}>
+            <span>
+              <b>{r.kind}</b> · {r.holder_ref} · {date(r.created)}
+              <small>{r.body}</small>
+            </span>
+            <span className="nl-inline">
+              <input
+                aria-label={t("Decision and reason", "Vendimi dhe arsyeja")}
+                placeholder={t("Decision and reason", "Vendimi dhe arsyeja")}
+                value={why[r.id] || ""}
+                onChange={(e) => setWhy({ ...why, [r.id]: e.target.value })}
+              />
+              {(["fulfilled", "refused"] as const).map((st) => (
+                <button
+                  key={st}
+                  className="outline"
+                  disabled={busy || (why[r.id] || "").length < 8}
+                  onClick={() =>
+                    act(() =>
+                      api("v1/data-requests/" + r.id + "/decision", {
+                        state: st,
+                        decision: why[r.id],
+                      }),
+                    ).then(list.reload)
+                  }
+                >
+                  {st === "fulfilled"
+                    ? t("Fulfil", "Përmbush")
+                    : t("Refuse", "Refuzo")}
+                </button>
+              ))}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

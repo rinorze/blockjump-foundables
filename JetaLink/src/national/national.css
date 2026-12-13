@@ -867,3 +867,41 @@ a.nl-tr:hover {
     white-space: normal;
   }
 }
+.nl-dialog {
+  border: 1px solid var(--stroke);
+  border-radius: 16px;
+  padding: 24px;
+  max-width: min(440px, calc(100vw - 32px));
+  box-shadow: 0 24px 60px #0a1b3d40;
+}
+.nl-dialog::backdrop {
+  background: #0a1b3d99;
+}
+.nl-notes li {
+  align-items: center;
+}
+.nl-notes li.read {
+  opacity: 0.6;
+}
+.nl-notes small {
+  display: block;
+  color: var(--muted);
+}
+.nl-secret {
+  font-family: ui-monospace, monospace;
+  background: var(--soft);
+  padding: 8px 12px;
+  border-radius: 8px;
+  letter-spacing: 0.08em;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.nl-codes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px;
+  font-family: ui-monospace, monospace;
+  background: var(--soft);
+  padding: 12px;
+  border-radius: 10px;
+}

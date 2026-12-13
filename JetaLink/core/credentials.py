@@ -12,13 +12,14 @@ Rules enforced here, never in the client:
 
 import hashlib
 import json
+import os
 import re
 import secrets
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import rfc8785
 import registry_client as reg
-from . import db as store
+from . import crypto, db as store, notify, settings, signing
 from .db import many, need, now, one
 
 CATALOG = Path(__file__).resolve().parents[1] / "profiles" / "credential-types.json"
@@ -54,6 +55,11 @@ TRANSITIONS = {
 }
 RESULT = {"issue": "active", "amend": "active", "reinstate": "active",
           "suspend": "suspended", "revoke": "revoked"}
+# Protective changes stay possible when the issuer's authority has lapsed or is
+# suspended: an institution must always be able to stop relying parties from
+# trusting a credential. Every other change needs current authority.
+PROTECTIVE = {"suspend", "revoke"}
+OPEN_JOB = ("ready_for_anchor", "anchoring", "anchored", "verification_pending", "failed", "recovery_required")
 SHARE_DAYS = 30
 
 
@@ -424,6 +430,33 @@ def assign_role(db, u, iid, uid, role):
     db.execute("INSERT OR IGNORE INTO user_roles VALUES(?,?,?)", (uid, iid, role))
 
 
+def public_institution(db, iid):
+    """What anyone may see: identity, status, grants, and which authority decided what and when.
+    No legal identifiers, contact data, evidence or internal reasons."""
+    row = institution(db, iid)
+    out = {k: row[k] for k in ("id", "code", "name", "kind", "municipality", "parent", "status", "fictional", "updated")}
+    out["grants"] = many(db, "SELECT credential_type,status,valid_until FROM grants WHERE institution=? ORDER BY credential_type", iid)
+    out["decisions"] = many(
+        db,
+        """SELECT d.id,d.credential_type,d.decision,d.valid_until,d.stamp,d.hash,r.name AS reviewer_institution
+        FROM authorization_decisions d LEFT JOIN institutions r ON r.id=d.reviewer_institution
+        WHERE d.institution=? ORDER BY d.id DESC""",
+        iid,
+    )
+    return out
+
+
+def can_see_institution_record(db, u, iid):
+    """The institution's own administrators and auditors, its authorities' reviewers, and platform governance."""
+    if any(r["role"] in ("platform_admin", "platform_auditor") for r in roles(db, u["id"])):
+        return True
+    if any(has(db, u, a, "inst_admin", "auditor") for a in ancestors(db, iid)):
+        return True
+    target = institution(db, iid)
+    kinds = {k for t in issuing_types(db, target["kind"]) for k in t["definition"]["authority_kinds"]}
+    return bool(kinds and reviewer_for(db, u, kinds))
+
+
 def institution_view(db, iid):
     row = institution(db, iid)
     row["grants"] = many(db, "SELECT * FROM grants WHERE institution=? ORDER BY credential_type", iid)
@@ -438,6 +471,13 @@ def institution_view(db, iid):
 
 
 # ---------------------------------------------------------------- lifecycle
+
+
+def basis(db, iid, code):
+    """The latest grant decision for a protective change, whatever its status."""
+    g = one(db, "SELECT decision FROM grants WHERE institution=? AND credential_type=?", iid, code)
+    need(g, "no authorization was ever granted for this credential type", 403)
+    return g["decision"]
 
 
 def authority(db, iid, code):
@@ -515,14 +555,16 @@ def change(db, u, cid, data, registry):
     need(c["status"] in TRANSITIONS[kind], f"cannot {kind} a {c['status']} credential", 409)
     need(len((data.get("reason") or "").strip()) >= 8, "a reason is required", 422)
     t = ctype(db, c["credential_type"], c["type_version"])
+    need(not pending_job(db, cid), "a Registry registration is still in progress", 409)
     current = one(db, "SELECT * FROM credential_versions WHERE credential=? AND version=?", cid, c["current"])
-    if kind != "revoke":
-        # Suspension and revocation must stay possible if authority later lapses.
+    if kind in PROTECTIVE:
+        basis(db, c["institution"], c["credential_type"])
+    else:
         authority(db, c["institution"], c["credential_type"])
-    fields = json.loads(current["data"])
+    fields = _data(current)
     if kind == "amend":
         fields = validate(t["definition"], data.get("data") or {})
-        need(fields != json.loads(current["data"]), "nothing changed", 422)
+        need(fields != _data(current), "nothing changed", 422)
     draft = dict(kind=kind, data=fields, effective=data.get("effective") or date.today().isoformat(),
                  expires=current["expires"], reason=data["reason"].strip(), drafted_by=u["id"])
     db.execute("UPDATE credentials SET revision=revision+1,updated=? WHERE id=?", (now(), cid))
@@ -541,6 +583,7 @@ def approve(db, u, cid, revision, accept, note, registry):
     need(draft, "nothing to approve", 409)
     need(has(db, u, c["institution"], "approver"), "forbidden")
     need(draft["drafted_by"] != u["id"], "the drafter cannot approve their own change", 403)
+    need(not pending_job(db, cid), "a Registry registration is still in progress", 409)
     db.execute("DELETE FROM credential_drafts WHERE credential=?", (cid,))
     db.execute("UPDATE credentials SET revision=revision+1,updated=? WHERE id=?", (now(), cid))
     if not accept:
@@ -553,14 +596,69 @@ def approve(db, u, cid, revision, accept, note, registry):
     _register(db, u, credential(db, cid), draft, u["id"], registry)
 
 
-def _register(db, u, c, draft, approver, registry):
-    kind = draft["kind"]
-    decision = (
-        authority(db, c["institution"], c["credential_type"])
-        if kind != "revoke"
-        else one(db, "SELECT decision FROM grants WHERE institution=? AND credential_type=?",
-                 c["institution"], c["credential_type"])["decision"]
+def _data(v):
+    return json.loads(crypto.open_(v["data"], "credential_versions.data"))
+
+
+def _record(v):
+    return json.loads(crypto.open_(v["record"], "credential_versions.record"))
+
+
+def pending_job(db, cid):
+    marks = ",".join("?" * len(OPEN_JOB))
+    return one(db, f"SELECT * FROM anchor_jobs WHERE credential=? AND state IN ({marks})", cid, *OPEN_JOB)
+
+
+def seal_identity(db, iid):
+    """The institution's active signing identity. Development keys are created on demand
+    only in development profiles; staging and production refuse to issue without one."""
+    row = one(db, "SELECT * FROM signing_identities WHERE institution=? AND status='active' ORDER BY id DESC LIMIT 1", iid)
+    wanted = os.environ.get("SIGNING_PROVIDER", "development")
+    if row and row["provider"] == wanted:
+        return row
+    if settings.ENV in settings.HARDENED:
+        need(False, "no active institutional signing identity", 403)
+    return one(db, "SELECT * FROM signing_identities WHERE id=?", create_signing_identity(db, None, iid, check=False))
+
+
+def create_signing_identity(db, u, iid, check=True):
+    if check:
+        need(has(db, u, iid, "inst_admin"), "forbidden")
+    made = signing.provider().create()
+    old = many(db, "SELECT id FROM signing_identities WHERE institution=? AND status='active'", iid)
+    db.execute("UPDATE signing_identities SET status='rotated' WHERE institution=? AND status='active'", (iid,))
+    sid = db.execute(
+        """INSERT INTO signing_identities(institution,provider,key_ref,public_key,certificate,qualified,status,created)
+        VALUES(?,?,?,?,?,?,'active',?)""",
+        (iid, signing.provider().name, made["key_ref"], made["public_key"], made["certificate"],
+         1 if made["qualified"] else 0, now()),
+    ).lastrowid
+    event(db, u, None, iid, "signing_identity_created",
+          {"identity": sid, "fingerprint": signing.fingerprint(made["public_key"]), "rotated": [r["id"] for r in old]})
+    return sid
+
+
+def revoke_signing_identity(db, u, iid, sid, reason, compromised_at=None):
+    platform = any(r["role"] == "platform_admin" for r in roles(db, u["id"]))
+    need(has(db, u, iid, "inst_admin") or (platform and compromised_at), "forbidden")
+    row = one(db, "SELECT * FROM signing_identities WHERE id=? AND institution=?", sid, iid)
+    need(row and row["status"] != "revoked", "missing", 404)
+    need(len((reason or "").strip()) >= 8, "a reason is required", 422)
+    db.execute(
+        "UPDATE signing_identities SET status='revoked',revoked=?,revocation_reason=? WHERE id=?",
+        (compromised_at or now(), reason.strip(), sid),
     )
+    event(db, u, None, iid, "signing_identity_revoked", {"identity": sid, "compromise": bool(compromised_at)})
+    notify.to_institution(db, "security_signing_key_revoked", f"keyrevoked:{sid}", {"identity": sid}, iid)
+
+
+def _register(db, u, c, draft, approver, registry):
+    """Persist the exact version, seal and payload first. In live mode the Registry
+    write happens afterwards in the anchoring worker; the credential changes state
+    only once the Registry and the contract confirm. In simulation the outcome is
+    recorded as simulated and never as a blockchain proof."""
+    kind = draft["kind"]
+    decision = (basis if kind in PROTECTIVE else authority)(db, c["institution"], c["credential_type"])
     t = ctype(db, c["credential_type"], c["type_version"])
     profile = ensure_profile(db, t, registry)
     prior = one(db, "SELECT * FROM credential_versions WHERE credential=? AND version=?", c["id"], c["current"])
@@ -568,6 +666,7 @@ def _register(db, u, c, draft, approver, registry):
     inst = institution(db, c["institution"])
     holder = one(db, "SELECT ref FROM people WHERE id=?", c["holder"])
     decision_hash = one(db, "SELECT hash FROM authorization_decisions WHERE id=?", decision)["hash"]
+    seal = seal_identity(db, c["institution"])
     record = dict(
         credential=c["public_id"],
         type=c["credential_type"],
@@ -582,26 +681,51 @@ def _register(db, u, c, draft, approver, registry):
         expires=draft["expires"],
         reason=draft["reason"],
         authority=decision_hash,
+        seal={"key": signing.fingerprint(seal["public_key"]), "algorithm": signing.ALGORITHM,
+              "qualified": bool(seal["qualified"])},
         prior=prior["commitment"] if prior else None,
         time=now(),
         salt=secrets.token_hex(32),
     )
     commitment = "0x" + digest(record)
     body = {"@context": profile, "format": "JetaLink/Credential/1", "commitment": commitment}
-    anchored = registry(reg.anchor_body, store.MODE == "live", body, version, prior and prior["tar"])
-    db.execute(
+    live = store.MODE == "live"
+    vid = db.execute(
         """INSERT INTO credential_versions(credential,version,kind,data,record,commitment,tar,checksum,
         effective,expires,reason,drafted_by,approved_by,authority,stamp) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (c["id"], version, kind, json.dumps(draft["data"]), json.dumps(record), commitment, anchored["id"],
-         anchored["checksum"].lower(), draft["effective"], draft["expires"], draft["reason"],
+        (c["id"], version, kind,
+         crypto.seal(json.dumps(draft["data"]), "credential_versions.data"),
+         crypto.seal(json.dumps(record), "credential_versions.record"),
+         commitment, None if live else "demo:" + secrets.token_hex(12) if not prior else prior["tar"],
+         None if live else reg.digest(body), draft["effective"], draft["expires"], draft["reason"],
          draft["drafted_by"], approver, decision, now()),
-    )
+    ).lastrowid
     db.execute(
-        "UPDATE credentials SET status=?,current=?,updated=? WHERE id=?",
-        (RESULT[kind], version, now(), c["id"]),
+        "INSERT INTO credential_signatures(version,identity,algorithm,signature,stamp) VALUES(?,?,?,?,?)",
+        (vid, seal["id"], signing.ALGORITHM, signing.provider(seal["provider"]).sign(seal["key_ref"], commitment.encode()), now()),
     )
-    event(db, u, c["id"], c["institution"], "registered",
-          {"kind": kind, "version": version, "tar": anchored["id"], "simulated": bool(anchored.get("simulated"))})
+    stamp = now()
+    db.execute(
+        """INSERT INTO anchor_jobs(credential,version,body,commitment,prior_tar,state,tar,checksum,created,updated)
+        VALUES(?,?,?,?,?,?,?,?,?,?)""",
+        (c["id"], version, json.dumps(body), commitment, prior and prior["tar"],
+         "ready_for_anchor" if live else "simulated", None, None if live else reg.digest(body), stamp, stamp),
+    )
+    if live:
+        if not c["current"]:
+            db.execute("UPDATE credentials SET status='draft',updated=? WHERE id=?", (now(), c["id"]))
+        event(db, u, c["id"], c["institution"], "anchor_queued", {"kind": kind, "version": version})
+        return
+    _finalize(db, u, c["id"], version, kind, simulated=True)
+
+
+def _finalize(db, u, cid, version, kind, simulated=False):
+    c = credential(db, cid)
+    v = one(db, "SELECT * FROM credential_versions WHERE credential=? AND version=?", cid, version)
+    db.execute("UPDATE credentials SET status=?,current=?,updated=? WHERE id=?", (RESULT[kind], version, now(), cid))
+    event(db, u, cid, c["institution"], "registered",
+          {"kind": kind, "version": version, "tar": v["tar"], "simulated": simulated})
+    notify.to_holder(db, "credential_" + kind, f"cred:{cid}:{version}", {"credential": c["public_id"], "version": version}, c["holder"])
     if version > 1 and kind in ("amend", "suspend", "revoke"):
         _open_reviews(db, u, c, version, kind)
 
@@ -612,10 +736,13 @@ def _open_reviews(db, u, c, version, kind):
         open_ = one(db, "SELECT 1 FROM reliance_reviews WHERE reliance=? AND resolved IS NULL", r["id"])
         if open_:
             continue
-        db.execute(
+        wid = db.execute(
             "INSERT INTO reliance_reviews(reliance,trigger_version,change,opened) VALUES(?,?,?,?)",
             (r["id"], version, kind, now()),
-        )
+        ).lastrowid
+        notify.to_institution(db, "reconciliation_review", f"review:{wid}",
+                              {"credential": c["public_id"], "version": version, "change": kind},
+                              r["institution"], roles=("verifier", "inst_admin"))
         event(db, u, c["id"], r["institution"], "review_opened", {"reliance": r["id"], "version": version, "change": kind})
 
 
@@ -652,7 +779,15 @@ def detail(db, u, cid):
     c["holder_info"] = one(db, "SELECT id,name,ref,town FROM people WHERE id=?", c["holder"])
     c["versions"] = versions(db, cid)
     for v in c["versions"]:
-        v["data"] = json.loads(v["data"])
+        v["data"] = _data(v)
+    c["anchoring"] = many(db, "SELECT id,version,state,tar,attempts,last_error,updated FROM anchor_jobs WHERE credential=? ORDER BY version", cid)
+    c["seals"] = many(
+        db,
+        """SELECT v.version,s.algorithm,i.public_key,i.status,i.qualified,i.provider FROM credential_signatures s
+        JOIN credential_versions v ON v.id=s.version JOIN signing_identities i ON i.id=s.identity
+        WHERE v.credential=? ORDER BY v.version""",
+        cid,
+    )
     c["draft"] = one(db, "SELECT * FROM credential_drafts WHERE credential=?", cid)
     if c["draft"]:
         c["draft"]["data"] = json.loads(c["draft"]["data"])
@@ -676,19 +811,24 @@ def detail(db, u, cid):
 
 
 def _integrity(v, registry_live):
-    record = json.loads(v["record"])
+    """States: simulated (no Registry was used), pending (not yet anchored),
+    verified (Registry and contract agree), failed, unconfirmed (could not ask)."""
+    record = _record(v)
     body = {"@context": record["profile"], "format": "JetaLink/Credential/1", "commitment": v["commitment"]}
-    recomputed = "0x" + digest(record) == v["commitment"] and reg.digest(body) == v["checksum"]
-    if not recomputed:
-        return {"state": "fail", "detail": "stored record does not match its commitment"}
-    if not registry_live or not v["tar"] or v["tar"].startswith("demo:"):
-        return {"state": "simulated", "detail": "simulation mode: no Registry or chain was consulted"}
+    if "0x" + digest(record) != v["commitment"]:
+        return {"state": "failed", "detail": "stored record does not match its commitment"}
+    if not v["tar"] or not v["checksum"]:
+        return {"state": "pending", "detail": "not yet confirmed by the Registry"}
+    if reg.digest(body) != v["checksum"]:
+        return {"state": "failed", "detail": "stored checksum does not match the payload"}
+    if v["tar"].startswith("demo:") or not registry_live:
+        return {"state": "simulated", "detail": "simulation: no Registry or blockchain was consulted; this is not a proof"}
     try:
         proof = reg.verify_payload(v["tar"], v["version"], body)
     except Exception:  # noqa: BLE001 - any Registry failure leaves the check unconfirmed
         return {"state": "unconfirmed", "detail": "Registry or chain unavailable"}
     return {
-        "state": "pass" if proof["ok"] else "fail",
+        "state": "verified" if proof["ok"] else "failed",
         "registry": proof["registry"],
         "contract": proof["contract"],
         "computed": proof["computed"],
@@ -704,16 +844,24 @@ def verify(db, public_id, share_token=None, viewer=None, version=None, live=Fals
     t = ctype(db, c["credential_type"], c["type_version"])
     d = t["definition"]
     asked = version or c["current"]
+    need(asked <= c["current"], "missing", 404)
     v = one(db, "SELECT * FROM credential_versions WHERE credential=? AND version=?", c["id"], asked)
     need(v, "missing", 404)
     latest = one(db, "SELECT * FROM credential_versions WHERE credential=? AND version=?", c["id"], c["current"])
     inst = institution(db, c["institution"])
     level, share, disclosed = "public", None, {}
     fields = {f["key"]: f for f in d["fields"]}
-    data = json.loads(v["data"])
+    data = _data(v)
+    viewer_inst = None
     if share_token:
         share = one(db, "SELECT * FROM shares WHERE token=? AND credential=?", token_hash(share_token), c["id"])
         need(share and not share["revoked"] and share["expires"] >= now(), "share expired or revoked", 403)
+        # The share names one receiving institution. Only its verifiers may open it.
+        bound = one(db, "SELECT institution FROM share_recipients WHERE share=?", share["id"])
+        need(bound, "share expired or revoked", 403)
+        need(viewer is not None, "sign in as the receiving institution", 401)
+        need(has(db, viewer, bound["institution"], "verifier", "inst_admin"), "this share was issued to another institution", 403)
+        viewer_inst = bound["institution"]
         level = "holder_share"
         for k in json.loads(share["fields"]):
             if k == "holder_name":
@@ -722,6 +870,7 @@ def verify(db, public_id, share_token=None, viewer=None, version=None, live=Fals
                 disclosed[k] = data[k]
     elif viewer and can_read(db, viewer, c["institution"]):
         level, disclosed = "issuer", dict(data)
+        viewer_inst = c["institution"]
     for k, f in fields.items():
         if f.get("public") and k in data:
             disclosed.setdefault(k, data[k])
@@ -756,6 +905,7 @@ def verify(db, public_id, share_token=None, viewer=None, version=None, live=Fals
                 "state": "superseded" if asked < c["current"] and lifecycle == "active" else lifecycle,
                 "amended": c["current"] > 1,
             },
+            "seal": _seal_check(db, v),
             "recognition": {"state": "not_assessed", "note": d["recognition"]},
             "authorization": {"level": level, "disclosed_fields": sorted(disclosed)},
         },
@@ -766,12 +916,39 @@ def verify(db, public_id, share_token=None, viewer=None, version=None, live=Fals
         ],
         "legal_status": d["legal_status"],
     }
-    outcome = "ok" if result["checks"]["integrity"]["state"] in ("pass", "simulated") else result["checks"]["integrity"]["state"]
+    result["simulated"] = result["checks"]["integrity"]["state"] == "simulated"
+    # The log keeps the real integrity state, so a simulation is never counted as verified.
+    outcome = result["checks"]["integrity"]["state"]
     db.execute(
         "INSERT INTO verification_events(credential,version,level,outcome,viewer_institution,share,stamp) VALUES(?,?,?,?,?,?,?)",
-        (c["id"], asked, level, outcome, None, share and share["id"], now()),
+        (c["id"], asked, level, outcome, viewer_inst, share and share["id"], now()),
     )
+    if outcome == "failed":
+        notify.to_institution(db, "verification_failed", f"vfail:{c['id']}:{asked}:{now()[:13]}",
+                              {"credential": c["public_id"], "version": asked}, c["institution"], roles=("inst_admin",))
     return result
+
+
+def _seal_check(db, v):
+    """The institution's seal over the commitment. Never reported as qualified unless the provider said so."""
+    row = one(
+        db,
+        """SELECT s.signature,s.stamp,i.public_key,i.status,i.revoked,i.revocation_reason,i.qualified,i.provider
+        FROM credential_signatures s JOIN signing_identities i ON i.id=s.identity WHERE s.version=?""",
+        v["id"],
+    )
+    if not row:
+        return {"state": "missing", "qualified": False}
+    ok = signing.verify(row["public_key"], v["commitment"].encode(), row["signature"])
+    compromised = row["status"] == "revoked" and row["revoked"] and row["revoked"] <= row["stamp"]
+    return {
+        "state": "failed" if not ok or compromised else "verified",
+        "key": signing.fingerprint(row["public_key"]),
+        "key_status": row["status"],
+        "signed_before_revocation": bool(row["revoked"] and row["revoked"] > row["stamp"]),
+        "qualified": bool(row["qualified"]),
+        "provider": row["provider"],
+    }
 
 
 # ---------------------------------------------------------------- holder
@@ -795,12 +972,15 @@ def wallet(db, u):
         v = one(db, "SELECT * FROM credential_versions WHERE credential=? AND version=?", c["id"], c["current"])
         out.append(dict(
             id=c["id"], public_id=c["public_id"], names=t["definition"]["names"],
-            fields=t["definition"]["fields"], data=json.loads(v["data"]), version=c["current"],
+            fields=t["definition"]["fields"], data=_data(v), version=c["current"],
             state=state(c, v), effective=v["effective"], expires=v["expires"],
             issuer=institution(db, c["institution"])["name"],
             history=many(db, "SELECT version,kind,reason,stamp FROM credential_versions WHERE credential=? ORDER BY version", c["id"]),
-            shares=many(db, "SELECT id,purpose,recipient,fields,expires,revoked,created FROM shares WHERE credential=? ORDER BY id DESC", c["id"]),
-            access=many(db, "SELECT version,level,outcome,stamp FROM verification_events WHERE credential=? ORDER BY id DESC LIMIT 20", c["id"]),
+            shares=many(db, """SELECT s.id,s.purpose,s.recipient,s.fields,s.expires,s.revoked,s.created,i.name AS institution
+                FROM shares s LEFT JOIN share_recipients r ON r.share=s.id LEFT JOIN institutions i ON i.id=r.institution
+                WHERE s.credential=? ORDER BY s.id DESC""", c["id"]),
+            access=many(db, """SELECT e.version,e.level,e.outcome,e.stamp,i.name AS institution FROM verification_events e
+                LEFT JOIN institutions i ON i.id=e.viewer_institution WHERE e.credential=? ORDER BY e.id DESC LIMIT 20""", c["id"]),
         ))
     return out
 
@@ -819,13 +999,20 @@ def share(db, u, cid, data):
     need(set(data["fields"]) <= allowed, "field", 422)
     days = data.get("days") or 7
     need(1 <= days <= SHARE_DAYS, "days", 422)
+    recipient = one(db, "SELECT * FROM institutions WHERE id=?", data["recipient_institution"])
+    need(recipient and recipient["status"] == "active", "the receiving institution is not active", 422)
+    need(recipient["id"] != c["institution"], "the issuer already holds this credential", 422)
     token = secrets.token_urlsafe(24)
     expires = (datetime.now(timezone.utc) + timedelta(days=days)).isoformat(timespec="seconds")
     sid = db.execute(
         "INSERT INTO shares(credential,token,purpose,recipient,fields,expires,created_by,created) VALUES(?,?,?,?,?,?,?,?)",
-        (cid, token_hash(token), data["purpose"], data["recipient"], json.dumps(sorted(set(data["fields"]))), expires, u["id"], now()),
+        (cid, token_hash(token), data["purpose"], recipient["name"], json.dumps(sorted(set(data["fields"]))), expires, u["id"], now()),
     )
-    event(db, u, cid, c["institution"], "shared", {"share": sid.lastrowid, "fields": sorted(set(data["fields"])), "expires": expires})
+    db.execute("INSERT INTO share_recipients(share,institution) VALUES(?,?)", (sid.lastrowid, recipient["id"]))
+    notify.to_institution(db, "credential_shared", f"share:{sid.lastrowid}", {"purpose": data["purpose"]},
+                          recipient["id"], roles=("verifier", "inst_admin"))
+    event(db, u, cid, c["institution"], "shared", {"share": sid.lastrowid, "recipient": recipient["code"],
+                                                   "fields": sorted(set(data["fields"])), "expires": expires})
     return {"token": token, "expires": expires}
 
 
@@ -861,11 +1048,14 @@ def rely(db, u, data):
     inst = relying_institution(db, u, data["institution"])
     s = one(db, "SELECT * FROM shares WHERE token=?", token_hash(data["share_token"]))
     need(s and not s["revoked"] and s["expires"] >= now(), "share expired or revoked", 403)
+    bound = one(db, "SELECT institution FROM share_recipients WHERE share=?", s["id"])
+    need(bound and bound["institution"] == inst["id"], "this share was issued to another institution", 403)
     c = credential(db, s["credential"])
     need(c["status"] == "active", "credential is " + c["status"], 409)
+    # The purpose is the one the holder agreed to, not one the recipient chooses.
     rid = db.execute(
         "INSERT INTO reliances(credential,version,institution,share,reference,purpose,recorded_by,stamp) VALUES(?,?,?,?,?,?,?,?)",
-        (c["id"], c["current"], inst["id"], s["id"], data["reference"], data["purpose"], u["id"], now()),
+        (c["id"], c["current"], inst["id"], s["id"], data["reference"], s["purpose"], u["id"], now()),
     ).lastrowid
     event(db, u, c["id"], inst["id"], "relied", {"reliance": rid, "version": c["current"]})
     return rid

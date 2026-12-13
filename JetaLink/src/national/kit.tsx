@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CircleCheck,
   CircleX,
@@ -11,7 +11,7 @@ import {
   Scale,
   KeyRound,
 } from "lucide-react";
-import { api, date, useApp } from "../model";
+import { api, date, time, useApp } from "../model";
 
 export type Names = { en: string; sq: string; sr: string };
 export type Field = {
@@ -146,6 +146,35 @@ export function useExplain() {
         "Acknowledge the review first.",
         "Fillimisht konfirmoni marrjen e shqyrtimit.",
       ),
+      "step up": t(
+        "Confirm with your authenticator code to continue.",
+        "Konfirmoni me kodin e autentikuesit për të vazhduar.",
+      ),
+      mfa: t("That code was not accepted.", "Ky kod nuk u pranua."),
+      "mfa enrollment required": t(
+        "Set up two-factor sign-in in Security first.",
+        "Fillimisht vendosni hyrjen me dy faktorë te Siguria.",
+      ),
+      "sign in as the receiving institution": t(
+        "Sign in as the institution this was shared with.",
+        "Hyni si institucioni me të cilin u nda.",
+      ),
+      "this share was issued to another institution": t(
+        "This sharing link was issued to a different institution.",
+        "Kjo lidhje ndarjeje u lëshua për një institucion tjetër.",
+      ),
+      "no active institutional signing identity": t(
+        "This institution has no active signing identity. An administrator must create one.",
+        "Ky institucion nuk ka identitet aktiv nënshkrimi. Administratori duhet ta krijojë.",
+      ),
+      "a Registry registration is still in progress": t(
+        "A Registry registration for this credential is still in progress.",
+        "Një regjistrim në Regjistër për këtë kredencial është ende në vazhdim.",
+      ),
+      "the receiving institution is not active": t(
+        "The receiving institution is not active.",
+        "Institucioni pranues nuk është aktiv.",
+      ),
       evidence: t(
         "Describe the evidence in at least eight characters.",
         "Përshkruani dëshminë me të paktën tetë karaktere.",
@@ -189,6 +218,8 @@ export function useAct() {
       say(message);
       return true;
     } catch (e) {
+      if ((e as Error).message === "step up")
+        window.dispatchEvent(new Event("jl-stepup"));
       fail(explain((e as Error).message));
       return false;
     } finally {
@@ -212,6 +243,16 @@ export function state(t: (en: string, sq: string) => string, s: string) {
     pending_registration: ["Registration pending", "Regjistrimi në pritje"],
     pending_authorization: ["Authorization pending", "Autorizimi në pritje"],
     pass: ["Confirmed", "Konfirmuar"],
+    verified: ["Verified", "Verifikuar"],
+    failed: ["Failed", "Dështoi"],
+    pending: ["Pending", "Në pritje"],
+    ready_for_anchor: ["Queued for the Registry", "Në radhë për Regjistrin"],
+    anchoring: ["Registering", "Duke u regjistruar"],
+    anchored: ["Registered", "Regjistruar"],
+    verification_pending: ["Awaiting confirmation", "Në pritje të konfirmimit"],
+    recovery_required: ["Needs recovery", "Kërkon rikuperim"],
+    cancelled: ["Cancelled", "Anuluar"],
+    missing: ["Missing", "Mungon"],
     fail: ["Failed", "Dështoi"],
     simulated: ["Simulated", "Simuluar"],
     unconfirmed: ["Unconfirmed", "E pakonfirmuar"],
@@ -237,10 +278,29 @@ export function state(t: (en: string, sq: string) => string, s: string) {
 
 export function tone(s: string) {
   if (
-    ["active", "pass", "grant", "maintained", "issue", "reinstate"].includes(s)
+    [
+      "active",
+      "pass",
+      "verified",
+      "anchored",
+      "grant",
+      "maintained",
+      "issue",
+      "reinstate",
+    ].includes(s)
   )
     return "good";
-  if (["revoked", "fail", "reject", "revoke", "withdrawn"].includes(s))
+  if (
+    [
+      "revoked",
+      "fail",
+      "failed",
+      "recovery_required",
+      "reject",
+      "revoke",
+      "withdrawn",
+    ].includes(s)
+  )
     return "bad";
   if (
     [
@@ -253,6 +313,12 @@ export function tone(s: string) {
       "suspend",
       "changed",
       "amend",
+      "awaiting_ack",
+      "reassessment_due",
+      "pending",
+      "ready_for_anchor",
+      "anchoring",
+      "verification_pending",
     ].includes(s)
   )
     return "warn";
@@ -337,6 +403,14 @@ export type Verification = {
   };
   checks: {
     existence: { state: string };
+    seal?: {
+      state: string;
+      key?: string;
+      key_status?: string;
+      qualified: boolean;
+      provider?: string;
+      signed_before_revocation?: boolean;
+    };
     integrity: {
       state: string;
       detail?: string;
@@ -355,6 +429,7 @@ export type Verification = {
     recognition: { state: string; note: Names };
     authorization: { level: string; disclosed_fields: string[] };
   };
+  simulated?: boolean;
   disclosed: Record<string, unknown>;
   history: { version: number; change: string; stamp: string }[];
   legal_status: string;
@@ -365,7 +440,7 @@ function Icon({ s }: { s: string }) {
   const bad = tone(s) === "bad";
   if (good) return <CircleCheck className="nl-ok" />;
   if (bad) return <CircleX className="nl-bad" />;
-  if (s === "not_assessed" || s === "simulated")
+  if (s === "not_assessed" || s === "simulated" || s === "missing")
     return <CircleDashed className="nl-neutral" />;
   return <CircleHelp className="nl-warn" />;
 }
@@ -393,26 +468,66 @@ export function Layers({ v, fields }: { v: Verification; fields?: Field[] }) {
       Fingerprint,
       t("Integrity", "Integriteti"),
       c.integrity.state,
-      c.integrity.state === "pass"
+      c.integrity.state === "verified"
         ? t(
             "The registered fingerprint, the Registry and the smart contract agree.",
             "Gjurma e regjistruar, Regjistri dhe kontrata inteligjente përputhen.",
           )
         : c.integrity.state === "simulated"
           ? t(
-              "Simulation: the record matches its fingerprint, but no Registry or chain was consulted.",
-              "Simulim: dokumenti përputhet me gjurmën, por nuk u konsultua Regjistri apo zinxhiri.",
+              "Simulation: the record matches its fingerprint, but no Registry or chain was consulted. This is not a proof.",
+              "Simulim: dokumenti përputhet me gjurmën, por nuk u konsultua Regjistri apo zinxhiri. Kjo nuk është provë.",
             )
-          : c.integrity.state === "unconfirmed"
+          : c.integrity.state === "pending"
             ? t(
-                "The Registry or chain could not be reached. Try again later.",
-                "Regjistri ose zinxhiri nuk u arrit. Provoni më vonë.",
+                "Not yet confirmed by the Registry.",
+                "Ende e pakonfirmuar nga Regjistri.",
               )
-            : t(
-                "The record does not match its registered fingerprint. Do not rely on it.",
-                "Dokumenti nuk përputhet me gjurmën e regjistruar. Mos u mbështetni në të.",
-              ),
+            : c.integrity.state === "unconfirmed"
+              ? t(
+                  "The Registry or chain could not be reached. Try again later.",
+                  "Regjistri ose zinxhiri nuk u arrit. Provoni më vonë.",
+                )
+              : t(
+                  "The record does not match its registered fingerprint. Do not rely on it.",
+                  "Dokumenti nuk përputhet me gjurmën e regjistruar. Mos u mbështetni në të.",
+                ),
     ],
+    ...(c.seal
+      ? ([
+          [
+            KeyRound,
+            t("Institution seal", "Vula e institucionit"),
+            c.seal.state,
+            c.seal.state === "verified"
+              ? t(
+                  "Sealed with the institution's own key.",
+                  "Vulosur me çelësin e vetë institucionit.",
+                ) +
+                (c.seal.signed_before_revocation
+                  ? " " +
+                    t(
+                      "The key was revoked later, after this signature.",
+                      "Çelësi u revokua më vonë, pas këtij nënshkrimi.",
+                    )
+                  : "") +
+                " " +
+                t(
+                  "This is not a qualified electronic signature.",
+                  "Ky nuk është nënshkrim elektronik i kualifikuar.",
+                )
+              : c.seal.state === "missing"
+                ? t(
+                    "No seal is recorded for this version.",
+                    "Për këtë version nuk ka vulë të regjistruar.",
+                  )
+                : t(
+                    "The seal does not check out, or the key was compromised before signing. Do not rely on it.",
+                    "Vula nuk kalon kontrollin, ose çelësi ishte i kompromentuar para nënshkrimit. Mos u mbështetni.",
+                  ),
+          ],
+        ] as [typeof ShieldCheck, string, string, string][])
+      : []),
     [
       Landmark,
       t("Issuer authority", "Autoriteti i lëshuesit"),
@@ -469,6 +584,14 @@ export function Layers({ v, fields }: { v: Verification; fields?: Field[] }) {
   ];
   return (
     <div className="nl-layers">
+      {v.simulated && (
+        <div className="nl-banner warn" role="status">
+          {t(
+            "SIMULATION: this record was never written to the Registry or a blockchain. It is a test record, not a proof.",
+            "SIMULIM: ky dokument nuk është shkruar kurrë në Regjistër ose blockchain. Është dokument prove, jo provë.",
+          )}
+        </div>
+      )}
       {rows.map(([I, name, s, text]) => (
         <div className="nl-layer" key={name}>
           <I className="nl-layericon" />
@@ -534,4 +657,198 @@ export function eventName(t: (en: string, sq: string) => string, k: string) {
   };
   const pair = map[k];
   return pair ? t(pair[0], pair[1]) : k.replaceAll("_", " ");
+}
+
+export function notificationLabel(
+  t: (en: string, sq: string) => string,
+  k: string,
+) {
+  const map: Record<string, [string, string]> = {
+    credential_issue: [
+      "A credential was issued to you",
+      "Ju është lëshuar një kredencial",
+    ],
+    credential_amend: [
+      "A credential of yours was amended",
+      "Një kredencial i juaji u ndryshua",
+    ],
+    credential_suspend: [
+      "A credential of yours was suspended",
+      "Një kredencial i juaji u pezullua",
+    ],
+    credential_revoke: [
+      "A credential of yours was revoked",
+      "Një kredencial i juaji u revokua",
+    ],
+    credential_reinstate: [
+      "A credential of yours was reinstated",
+      "Një kredencial i juaji u rikthye",
+    ],
+    credential_shared: [
+      "A credential was shared with your institution",
+      "Një kredencial u nda me institucionin tuaj",
+    ],
+    reconciliation_review: [
+      "A credential you relied on changed: review needed",
+      "Një kredencial në të cilin u mbështetët ndryshoi: nevojitet shqyrtim",
+    ],
+    verification_failed: [
+      "A verification of your credential failed",
+      "Një verifikim i kredencialit tuaj dështoi",
+    ],
+    security_signing_key_revoked: [
+      "A signing key was revoked",
+      "U revokua një çelës nënshkrimi",
+    ],
+    security_anchor_recovery: [
+      "A Registry registration needs recovery",
+      "Një regjistrim në Regjistër kërkon rikuperim",
+    ],
+    data_request: [
+      "A data request needs a decision",
+      "Një kërkesë për të dhëna pret vendim",
+    ],
+    data_request_fulfilled: [
+      "Your data request was fulfilled",
+      "Kërkesa juaj për të dhëna u përmbush",
+    ],
+    data_request_refused: [
+      "Your data request was refused",
+      "Kërkesa juaj për të dhëna u refuzua",
+    ],
+    data_request_in_review: [
+      "Your data request is being reviewed",
+      "Kërkesa juaj për të dhëna po shqyrtohet",
+    ],
+  };
+  const pair = map[k];
+  return pair ? t(pair[0], pair[1]) : k.replaceAll("_", " ");
+}
+
+export function Notifications() {
+  const { t } = useApp();
+  const list =
+    useV1<{ id: number; kind: string; state: string; created: string }[]>(
+      "notifications",
+    );
+  if (!list.data) return null;
+  if (!list.data.length)
+    return (
+      <p className="empty">{t("No notifications.", "Nuk ka njoftime.")}</p>
+    );
+  return (
+    <ul className="nl-plain nl-notes">
+      {list.data.map((n) => (
+        <li key={n.id} className={n.state === "read" ? "read" : ""}>
+          <span>
+            <b>{notificationLabel(t, n.kind)}</b>
+            <small>{time(n.created)}</small>
+          </span>
+          {n.state !== "read" && (
+            <button
+              className="outline"
+              onClick={() =>
+                api("v1/notifications/" + n.id + "/read", {}).then(list.reload)
+              }
+            >
+              {t("Mark read", "Shëno si të lexuar")}
+            </button>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Global dialog: any sensitive action that needs a fresh second factor opens it. */
+export function StepUpDialog() {
+  const { t } = useApp();
+  const ref = useRef<HTMLDialogElement>(null);
+  const [code, setCode] = useState("");
+  const [error, setError] = useState("");
+  const [ok, setOk] = useState(false);
+  useEffect(() => {
+    const open = () => {
+      setCode("");
+      setError("");
+      setOk(false);
+      ref.current?.showModal();
+    };
+    window.addEventListener("jl-stepup", open);
+    return () => window.removeEventListener("jl-stepup", open);
+  }, []);
+  return (
+    <dialog ref={ref} className="nl-dialog" aria-labelledby="stepup-title">
+      <form
+        method="dialog"
+        className="nl-form"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          try {
+            await api("v1/account/mfa/step-up", { code: code.trim() });
+            setOk(true);
+            setError("");
+          } catch (x) {
+            setError(
+              (x as Error).message === "mfa enrollment required"
+                ? t(
+                    "Set up two-factor sign-in in Security first.",
+                    "Fillimisht vendosni hyrjen me dy faktorë te Siguria.",
+                  )
+                : t("That code was not accepted.", "Ky kod nuk u pranua."),
+            );
+          }
+        }}
+      >
+        <h2 id="stepup-title">
+          {t("Confirm it is you", "Konfirmoni se jeni ju")}
+        </h2>
+        <p className="nl-hint">
+          {t(
+            "Enter the 6-digit code from your authenticator app, or a recovery code.",
+            "Shkruani kodin 6-shifror nga aplikacioni i autentikimit, ose një kod rikuperimi.",
+          )}
+        </p>
+        {ok ? (
+          <p className="nl-donetext" role="status">
+            {t(
+              "Confirmed. Repeat your action now.",
+              "U konfirmua. Përsëritni veprimin tani.",
+            )}
+          </p>
+        ) : (
+          <label>
+            {t("Code", "Kodi")}
+            <input
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              autoFocus
+              required
+              minLength={6}
+              maxLength={20}
+            />
+          </label>
+        )}
+        {error && (
+          <p className="nl-errortext" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="actions">
+          {!ok && (
+            <button className="primary">{t("Confirm", "Konfirmo")}</button>
+          )}
+          <button
+            type="button"
+            className="outline"
+            onClick={() => ref.current?.close()}
+          >
+            {ok ? t("Close", "Mbyll") : t("Cancel", "Anulo")}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
 }

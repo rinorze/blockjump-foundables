@@ -1,0 +1,153 @@
+name: Security
+on:
+  push:
+    branches: [main, production-hardening]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  secrets:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks (full history, redacted)
+        run: |
+          docker run --rm -v "$PWD:/repo" \
+            ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git /repo --redact --no-banner --report-format json --report-path /repo/gitleaks.json --exit-code 1
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gitleaks-report
+          path: gitleaks.json
+          if-no-files-found: ignore
+
+  python-deps:
+    name: pip-audit and bandit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: JetaLink
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m venv /tmp/tools && /tmp/tools/bin/pip install -q pip-audit==2.9.0 bandit==1.8.6 pip-licenses==5.0.0
+      - name: pip-audit (all findings are failures)
+        run: /tmp/tools/bin/pip-audit -r requirements.txt --format json --output pip-audit.json --desc
+      - name: bandit full report (all severities, artifact)
+        if: always()
+        run: /tmp/tools/bin/bandit -r app.py api_v1.py registry_client.py core -f json -o bandit.json || true
+      - name: bandit gate (any HIGH severity fails; MEDIUM B608 string-built SQL needs review, see report)
+        if: always()
+        run: /tmp/tools/bin/bandit -r app.py api_v1.py registry_client.py core -lll -q
+      - name: Python license inventory
+        if: always()
+        run: |
+          python -m venv /tmp/app && /tmp/app/bin/pip install -q -r requirements.txt
+          /tmp/tools/bin/pip-licenses --python /tmp/app/bin/python --format=json --output-file python-licenses.json
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-security
+          path: |
+            JetaLink/pip-audit.json
+            JetaLink/bandit.json
+            JetaLink/python-licenses.json
+          if-no-files-found: ignore
+
+  npm:
+    name: npm audit and license inventory
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: JetaLink
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: npm audit (production dependencies must be clean at high or above)
+        run: npm audit --omit=dev --audit-level=high
+      - name: npm audit full report
+        if: always()
+        run: npm audit --json > npm-audit.json || true
+      - name: npm license inventory
+        if: always()
+        run: npx --yes license-checker-rseidelsohn@4.4.2 --production --json --out npm-licenses.json
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-security
+          path: |
+            JetaLink/npm-audit.json
+            JetaLink/npm-licenses.json
+          if-no-files-found: ignore
+
+  image:
+    name: Image scan and SBOM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: JetaLink
+          file: JetaLink/Dockerfile.prod
+          load: true
+          push: false
+          tags: jetalink:scan
+          cache-from: type=gha
+      - name: Trivy full report (all severities, as an artifact)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: jetalink:scan
+          format: json
+          output: trivy-image.json
+          exit-code: "0"
+      - name: Trivy gate (fixed HIGH and CRITICAL fail the build)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: jetalink:scan
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: SBOM (SPDX)
+        if: always()
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: jetalink:scan
+          format: spdx-json
+          output-file: sbom.spdx.json
+          upload-artifact: false
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-security
+          path: |
+            trivy-image.json
+            sbom.spdx.json
+          if-no-files-found: ignore

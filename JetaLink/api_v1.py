@@ -3,9 +3,9 @@
 import json
 from typing import Annotated, Any, Literal
 from uuid import UUID
-from fastapi import APIRouter, Depends, Header, Path, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
-from core import auth, credentials as cr, db as store, service as svc
+from core import anchoring, audit, auth, dsr, credentials as cr, db as store, notify, service as svc, settings
 from core.db import connect, many, need, one
 
 router = APIRouter(prefix="/api/v1")
@@ -78,7 +78,7 @@ class Template(Form):
 class Share(Form):
     fields: Annotated[list[Code], Field(min_length=1, max_length=12)]
     purpose: Line
-    recipient: Line
+    recipient_institution: Id
     days: Annotated[int, Field(strict=True, ge=1, le=cr.SHARE_DAYS)] = 7
 
 
@@ -109,6 +109,19 @@ class ReviewAct(Form):
 def mutation(request: Request, idempotency_key: UUID = Header()):
     with connect(True) as db:
         u = auth.current(db, request)
+        store.set_actor(db, u["id"])
+        if store.ENV == "review":
+            auth.limit("actor", u["id"], 30)
+        db.execute("INSERT INTO requests VALUES(?,?)", (u["id"], str(idempotency_key)))
+        yield db, u
+
+
+def sensitive(request: Request, idempotency_key: UUID = Header()):
+    """Like mutation, plus a recent second factor (see auth.require_step_up)."""
+    with connect(True) as db:
+        u = auth.current(db, request)
+        store.set_actor(db, u["id"])
+        auth.require_step_up(db, request, u)
         if store.ENV == "review":
             auth.limit("actor", u["id"], 30)
         db.execute("INSERT INTO requests VALUES(?,?)", (u["id"], str(idempotency_key)))
@@ -117,14 +130,22 @@ def mutation(request: Request, idempotency_key: UUID = Header()):
 
 def reader(request: Request):
     with connect() as db:
-        yield db, auth.current(db, request)
+        u = auth.current(db, request)
+        store.set_actor(db, u["id"])
+        yield db, u
 
 
 def optional_user(db, request):
+    """No session cookie, or an expired one, means an anonymous visitor.
+    Any other failure (database, programming error) propagates as a server error."""
+    if not request.cookies.get(auth.SESSION):
+        return None
     try:
         return auth.current(db, request)
-    except Exception:  # noqa: BLE001 - anonymous visitors get the public level
-        return None
+    except HTTPException as error:
+        if error.status_code == 401:
+            return None
+        raise
 
 
 # ---------------------------------------------------------------- catalog
@@ -147,6 +168,7 @@ def catalog():
 def me(request: Request):
     with connect() as db:
         u = auth.current(db, request)
+        store.set_actor(db, u["id"])
         return {"user": u, "roles": cr.roles(db, u["id"])}
 
 
@@ -165,22 +187,56 @@ def institutions():
 
 
 @router.get("/institutions/{iid}", tags=["institutions"])
-def institution(iid: int):
+def institution(iid: int, request: Request):
+    """Public view: identity, status, grants and who decided what, never evidence,
+    reasons, legal identifiers or contact data. Authorized users get the full record
+    from /institutions/{id}/private."""
     with connect() as db:
-        row = cr.institution_view(db, iid)
-        row.pop("legal_id", None)
-        row.pop("org", None)
-        return row
+        return cr.public_institution(db, iid)
+
+
+@router.get("/institutions/{iid}/private", tags=["institutions"])
+def institution_private(iid: int, ctx=Depends(reader)):
+    db, u = ctx
+    need(cr.can_see_institution_record(db, u, iid), "forbidden")
+    row = cr.institution_view(db, iid)
+    row.pop("org", None)
+    return row
 
 
 @router.post("/institutions", tags=["institutions"])
-def register(data: NewInstitution, ctx=Depends(mutation)):
+def register(data: NewInstitution, ctx=Depends(sensitive)):
     db, u = ctx
     return {"id": cr.register_institution(db, u, data.model_dump())}
 
 
+@router.post("/institutions/{iid}/signing-identities", tags=["signing"])
+def new_identity(iid: int, ctx=Depends(sensitive)):
+    db, u = ctx
+    return {"id": cr.create_signing_identity(db, u, iid)}
+
+
+class Revocation(Form):
+    reason: Reason
+    compromised_at: Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}T[\d:+.Z-]+$")] | None = None
+
+
+@router.post("/institutions/{iid}/signing-identities/{sid}/revoke", tags=["signing"])
+def revoke_identity(iid: int, sid: int, data: Revocation, ctx=Depends(sensitive)):
+    db, u = ctx
+    cr.revoke_signing_identity(db, u, iid, sid, data.reason, data.compromised_at)
+    return {"ok": True}
+
+
+@router.get("/institutions/{iid}/signing-identities", tags=["signing"])
+def identities(iid: int, ctx=Depends(reader)):
+    db, u = ctx
+    need(cr.has(db, u, iid, "inst_admin", "auditor"), "forbidden")
+    return many(db, "SELECT id,provider,public_key,qualified,status,created,revoked,revocation_reason FROM signing_identities WHERE institution=? ORDER BY id DESC", iid)
+
+
 @router.post("/institutions/{iid}/decisions", tags=["institutions"])
-def decide(iid: int, data: Decision, ctx=Depends(mutation)):
+def decide(iid: int, data: Decision, ctx=Depends(sensitive)):
     db, u = ctx
     return {"decision": cr.decide(db, u, iid, data.model_dump())}
 
@@ -197,7 +253,7 @@ def members(iid: int, ctx=Depends(reader)):
 
 
 @router.post("/institutions/{iid}/roles", tags=["institutions"])
-def role(iid: int, data: RoleGrant, ctx=Depends(mutation)):
+def role(iid: int, data: RoleGrant, ctx=Depends(sensitive)):
     db, u = ctx
     cr.assign_role(db, u, iid, data.uid, data.role)
     cr.event(db, u, None, iid, "role_granted", {"uid": data.uid, "role": data.role})
@@ -298,6 +354,7 @@ def verify_public(
     """Public level only. No personal data. Share tokens go in a POST body, never in a URL."""
     auth.limit("verify", request.client.host, 60)
     with connect(True) as db:
+        store.open_verification(db, public_id)
         return cr.verify(db, public_id, version=version, live=store.MODE == "live")
 
 
@@ -306,6 +363,9 @@ def verify(data: VerifyQuery, request: Request):
     auth.limit("verify", request.client.host, 60)
     with connect(True) as db:
         viewer = optional_user(db, request)
+        if viewer:
+            store.set_actor(db, viewer["id"])
+        store.open_verification(db, data.id)
         return cr.verify(db, data.id, share_token=data.share, viewer=viewer,
                          version=data.version, live=store.MODE == "live")
 
@@ -378,3 +438,159 @@ def registry_health():
         return {"mode": "live", **reg.status(), "registry": "available"}
     except Exception:  # noqa: BLE001
         return {"mode": "live", "registry": "unavailable"}
+
+
+# ---------------------------------------------------------------- anchoring, audit, notifications
+
+
+@router.get("/anchoring/jobs", tags=["registry"])
+def anchor_jobs(institution: int, ctx=Depends(reader)):
+    db, u = ctx
+    return anchoring.jobs(db, u, institution)
+
+
+class Recovery(Form):
+    action: Literal["retry", "cancel"]
+    reason: Reason
+
+
+@router.post("/anchoring/jobs/{jid}/recover", tags=["registry"])
+def anchor_recover(jid: int, data: Recovery, ctx=Depends(sensitive)):
+    db, u = ctx
+    anchoring.recover(db, u, jid, data.action, data.reason)
+    return {"ok": True}
+
+
+@router.get("/audit/verification", tags=["audit"])
+def audit_verification(ctx=Depends(reader)):
+    """Independent check against the signed checkpoint log (level 'local' if none exists)."""
+    db, u = ctx
+    need(any(r["role"] in ("platform_admin", "platform_auditor", "auditor", "inst_admin") for r in cr.roles(db, u["id"])), "forbidden")
+    return audit.verify(db)
+
+
+@router.post("/audit/checkpoints", tags=["audit"])
+def audit_checkpoint(ctx=Depends(sensitive)):
+    db, u = ctx
+    need(any(r["role"] in ("platform_admin", "platform_auditor") for r in cr.roles(db, u["id"])), "forbidden")
+    return audit.checkpoint(db, svc.registry)
+
+
+@router.get("/notifications", tags=["notifications"])
+def notifications(ctx=Depends(reader)):
+    db, u = ctx
+    return notify.mine(db, u["id"])
+
+
+@router.post("/notifications/{nid}/read", tags=["notifications"])
+def notification_read(nid: int, ctx=Depends(mutation)):
+    db, u = ctx
+    notify.mark_read(db, u["id"], nid)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- account security
+
+
+class Code(Form):
+    code: Annotated[str, Field(min_length=6, max_length=20)]
+
+
+class NewPassword(Form):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=False, hide_input_in_errors=True)
+    current: Annotated[str, Field(min_length=1, max_length=128)]
+    new: Annotated[str, Field(min_length=12, max_length=128)]
+
+
+@router.get("/account/security", tags=["account"])
+def account_security(request: Request, ctx=Depends(reader)):
+    db, u = ctx
+    return {"mfa": auth.mfa_enabled(db, u["id"]), "sessions": auth.sessions(db, request, u),
+            "mfa_required": store.ENV in settings.HARDENED and auth._privileged(db, u["id"]),
+            "recovery_codes_left": one(db, "SELECT count(*) AS n FROM recovery_codes WHERE uid=? AND used IS NULL", u["id"])["n"]}
+
+
+@router.post("/account/mfa/enroll", tags=["account"])
+def mfa_enroll(ctx=Depends(mutation)):
+    db, u = ctx
+    return auth.mfa_enroll(db, u)
+
+
+@router.post("/account/mfa/confirm", tags=["account"])
+def mfa_confirm(data: Code, request: Request, ctx=Depends(mutation)):
+    db, u = ctx
+    return {"recovery_codes": auth.mfa_confirm(db, request, u, data.code)}
+
+
+@router.post("/account/mfa/step-up", tags=["account"])
+def mfa_step_up(data: Code, request: Request, ctx=Depends(mutation)):
+    db, u = ctx
+    auth.step_up(db, request, u, data.code)
+    return {"ok": True}
+
+
+@router.post("/account/mfa/disable", tags=["account"])
+def mfa_disable(data: Code, ctx=Depends(mutation)):
+    db, u = ctx
+    auth.mfa_disable(db, u, data.code)
+    return {"ok": True}
+
+
+@router.post("/account/sessions/{sid}/revoke", tags=["account"])
+def session_revoke(sid: Annotated[str, Path(pattern=r"^[0-9a-f]{12}$")], request: Request, ctx=Depends(mutation)):
+    db, u = ctx
+    auth.revoke_session(db, request, u, sid)
+    return {"ok": True}
+
+
+@router.post("/account/password", tags=["account"])
+def password_change(data: NewPassword, request: Request, ctx=Depends(mutation)):
+    db, u = ctx
+    return {"signed_out_elsewhere": auth.change_password(db, request, u, data.current, data.new)}
+
+
+@router.post("/users/{uid}/reset-mfa", tags=["account"])
+def reset_mfa(uid: int, ctx=Depends(sensitive)):
+    """Recovery for a member who lost their device and recovery codes. The institution's
+    administrator acts after step-up; the event is written to the audit chain."""
+    db, u = ctx
+    member = one(db, "SELECT id,org FROM users WHERE id=?", uid)
+    need(member, "missing", 404)
+    inst = one(db, "SELECT id FROM institutions WHERE org=?", member["org"])
+    need(inst and cr.has(db, u, inst["id"], "inst_admin") and uid != u["id"], "forbidden")
+    ended = auth.reset_member_mfa(db, u, uid)
+    cr.event(db, u, None, inst["id"], "mfa_reset", {"member": uid, "sessions_ended": ended})
+    return {"sessions_ended": ended}
+
+
+# ---------------------------------------------------------------- data-subject requests
+
+
+class DataRequest(Form):
+    kind: Literal["access", "erasure", "restriction", "objection", "rectification"]
+    body: Annotated[str, Field(min_length=8, max_length=1500)]
+
+
+class DataDecision(Form):
+    state: Literal["in_review", "fulfilled", "refused"]
+    decision: Reason
+
+
+@router.post("/data-requests", tags=["privacy"])
+def data_request(data: DataRequest, ctx=Depends(mutation)):
+    db, u = ctx
+    return {"id": dsr.file(db, u, data.kind, data.body)}
+
+
+@router.get("/data-requests", tags=["privacy"])
+def data_requests(ctx=Depends(reader)):
+    """Holders see their own requests; institution administrators see those concerning their credentials."""
+    db, u = ctx
+    return dsr.mine(db, u) if u["role"] == "citizen" else dsr.queue(db, u)
+
+
+@router.post("/data-requests/{rid}/decision", tags=["privacy"])
+def data_decision(rid: int, data: DataDecision, ctx=Depends(mutation)):
+    db, u = ctx
+    dsr.decide(db, u, rid, data.state, data.decision)
+    return {"ok": True}

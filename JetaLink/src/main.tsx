@@ -39,6 +39,7 @@ import {
   Link,
   Navigate,
 } from "react-router-dom";
+import { StepUpDialog } from "./national/kit";
 import { pages } from "./pages";
 import SignIn from "./pages/auth/SignIn";
 import "@fontsource-variable/manrope";
@@ -61,6 +62,7 @@ import {
   BadgeCheck,
   Landmark,
   WalletCards,
+  KeyRound,
 } from "lucide-react";
 
 function App() {
@@ -288,7 +290,7 @@ function App() {
   // Staff of institutions in the national register work only in the credential engine.
   const links: Record<string, typeof Bell> =
     d?.user.role === "institution"
-      ? { issuance: BadgeCheck, authority: Landmark }
+      ? { issuance: BadgeCheck, authority: Landmark, security: KeyRound }
       : {
           dashboard: LayoutDashboard,
           cases: FolderOpen,
@@ -304,6 +306,7 @@ function App() {
               }
             : { wallet: WalletCards, documents: FileText }),
           alerts: Bell,
+          security: KeyRound,
           ...(d && canCreate(d.user) ? { people: Users } : {}),
           ...(d?.user.role === "admin"
             ? { team: Building2, audit: Shield }
@@ -608,6 +611,7 @@ function App() {
             )}
           </div>
         )}
+      <StepUpDialog />
     </C.Provider>
   );
 }
