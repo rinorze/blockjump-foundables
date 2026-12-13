@@ -484,4 +484,7 @@ for path in json.loads(web_routes.read_text(encoding="utf-8")).values():
     app.add_api_route(route, web_page, methods=["GET", "HEAD"], include_in_schema=False)
 
 
+from api_v1 import router as api_v1  # noqa: E402
+
+app.include_router(api_v1)
 app.mount("/", StaticFiles(directory="dist", html=True, check_dir=False), name="web")

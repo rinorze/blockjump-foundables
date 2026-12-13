@@ -57,11 +57,15 @@ def migrate():
             "003_delivery.sql",
             "004_documents.sql",
             "005_accounts.sql",
+            "006_credentials.sql",
         ]:
             db.executescript(
                 (Path("migrations") / script).read_text(encoding="utf-8-sig")
             )
         db.execute("BEGIN IMMEDIATE")
+        from . import credentials
+
+        credentials.load_catalog(db)
         tag = f"{ENV}-{MODE}"
         if not one(db, "SELECT * FROM config"):
             db.execute("INSERT INTO config VALUES(?)", (tag,))
