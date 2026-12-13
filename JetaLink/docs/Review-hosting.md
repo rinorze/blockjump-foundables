@@ -1,4 +1,20 @@
-# Temporary HTTPS review
+# Hosted review
+
+[Open the review](https://jetalink-foundables.onrender.com/verify) to verify either of two fictional public receipts without an account. No local computer is required. Render can sleep after 15 minutes without traffic. Allow for a cold start. This is a limited review deployment with free plan quotas and no uptime guarantee.
+
+## Runtime and persistence
+
+Render builds `JetaLink/Dockerfile.cloud` with the context `JetaLink` on the main branch. Deployment is manual. One web service serves the React bundle and FastAPI through HTTPS. DCAP.Web and Foundry Anvil run on loopback in the same container. Anvil is a test network controlled by this operator. The contract check does not establish independent governance or confirm the truth of a claim.
+
+The working database is SQLite. The cloud wrapper serializes API writes and stores the database, Registry state and local chain snapshot together in a versioned Neon Postgres row after successful protected operations. The container restores the checkpoint and checks block height at startup. The revision condition protects against stale writes across deployments. Do not scale this prototype horizontally. A checkpoint is not a history of backups. Database access grants access to the private fictional data. Keep credentials, account hashes and exports outside Git.
+
+## Review checks
+
+Run `review_check.py` with JL_HOSTED=1 and the local reviewer account file after a redeploy. The test checks a previous synthetic case and receipts. The separate `online_check.py` exercise writes a new synthetic file, so use it only in an authorized test environment. We ran that sequence across a hosted redeploy, then checked both public versions and an altered commitment in a clean browser.
+
+## Optional temporary HTTPS tunnel
+
+The remainder of this guide applies to the separate, earlier tunnel profile. Render's ephemeral filesystem alone cannot hold the chain across restarts, which is why the hosted profile above uses Neon.
 
 The review profile is a demonstration for invited reviewers using fictional data. There is no paid infrastructure. The host computer, Docker, the application process and a Cloudflare Quick Tunnel must stay running. The public URL changes each time the tunnel starts. Links and QR codes containing a retired hostname must be regenerated. No domain, payment information, promotional credit or paid chain was used.
 

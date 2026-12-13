@@ -4,11 +4,19 @@ Foundables · BlockJump Kosovo · Challenge 1, Certifications
 
 When a public office corrects a certificate, which decisions depended on the old version? JetaLink records that dependency, asks each affected office for a receipt and a new determination, and lets the resident follow the result. The first use case is conflicting proof of life in a pension file. All people, institutional accounts and administrative determinations are fictional.
 
+[Open the hosted pilot](https://jetalink-foundables.onrender.com/) · [Check a receipt without an account](https://jetalink-foundables.onrender.com/verify) · [Watch the 110-second demo](https://jetalink-review.onrender.com/FLw1j_gnW9K76Cc6V9KebeBr/JetaLink.mp4)
+
+## First minute for evaluators
+
+The hosted review may need about a minute to wake up. Choose English in the language dropdown. Select **Load example v1** on the verification page, then **Check integrity**. Repeat with v2. Both should match, with v1 superseded and v2 current. Under **Enter manually**, change one hexadecimal digit in the commitment and recheck. The changed copy should fail.
+
+For the full multi-office exercise use the local setup below. The hosted app and the filmed example use separate fictional datasets. The public route checks blinded receipts. It does not expose the case file, office logins or the underlying Registry.
+
 [Opportunity research](JetaLink/docs/Opportunity.md) · [Workspace](JetaLink/review/desk.png) · [Dependencies](JetaLink/review/graph1440.png) · [Resident portal](JetaLink/review/resident.png) · [Correction across offices](JetaLink/review/impact.png)
 
 [Functional audit and design decisions](JetaLink/docs/Functional-audit.md) · [Decision impact](JetaLink/review/screen-impact1440.png) · [Version comparison](JetaLink/review/screen-compare1440.png) · [Analytics](JetaLink/review/screen-insights1440.png)
 
-[Current engineering checks](JetaLink/docs/Review-matrix.md) · [Temporary HTTPS access and recovery](JetaLink/docs/Review-hosting.md) · [Reassessed case](JetaLink/review/online-resolved.png) · [Mobile verification](JetaLink/review/online-receipt.png)
+[Current engineering checks](JetaLink/docs/Review-matrix.md) · [Hosted review and recovery](JetaLink/docs/Review-hosting.md) · [Reassessed case](JetaLink/review/online-resolved.png) · [Mobile verification](JetaLink/review/online-receipt.png)
 
 ## React pages and direct links
 
@@ -18,7 +26,7 @@ Open [Product](http://127.0.0.1:8126/product), [Verify](http://127.0.0.1:8126/ve
 
 ## Review the new workspace
 
-Sign in as `civil` and choose **Inspect** in Decision impact. Select either office, open **Compare versions**, then choose **Changes only**. Search across your authorized cases with Ctrl K. In **Reconciliation**, filter by review stage or office. In **Analytics**, select a verification day or filter institutional responses by office. The language dropdown offers English and Shqip.
+Sign in as `civil` and choose **Inspect** in Decision impact. Select either office, open **Compare versions**, then choose **Changes only**. Search across your authorized cases with Ctrl K. In **Reconciliation**, filter by review stage or office. In **Analytics**, select a verification day or filter institutional responses by office. Albanian is the default. The language dropdown also offers English and Serbian (Latin script). A saved preference takes precedence.
 
 The reviewed local preview has one additional fictional case created with `practice.py`. To add the same example to a fresh local seed, run the following from JetaLink after starting the Registry. The script backs up SQLite and uses the ordinary application services. It preserves prior files and skips an existing exercise with the same title.
 
@@ -64,7 +72,7 @@ Use separate browser profiles for concurrent identities. Tabs in one profile sha
 
 - React, TypeScript, esbuild and local fonts. FastAPI serves the bundle and JSON endpoints from one origin. See `core/` for validation, access controls, transactions and domain logic. The application uses one worker, serializes writes and reads authorized snapshots. Search, sorting and pagination operate on that snapshot. This design targets a small controlled dataset.
 - SQLite migrations 002–004 are idempotent and run at startup. The old 001 schema belongs to the saved predecessor. Use a fresh database for each mode and never point these tools at the old `foundables.sqlite`. The original source is available on [codex/jetalink-baseline](https://github.com/rinorze/blockjump-foundables/tree/codex/jetalink-baseline) at `6478c97`. The legacy PNGs and Registry run in `docs/` and the old walkthrough script belong to that version. Current screenshots live in `review/`.
-- Settings are process environment variables. See `.env.example`. `APP_ENV=local` enables fictional seeding, `test` isolates tests, and `pilot` requires `REGISTRY_MODE=live`, uses secure cookies and disables sample receipts. To initialize the latter, run `seed.py` interactively to set the first operator password. It requires an HTTPS loopback origin. The local Dockerfile supports a separate simulation with a persistent /data volume. The optional isolated review profile uses an operator-controlled temporary HTTPS tunnel. See the review hosting guide.
+- Settings are process environment variables. See `.env.example`. `APP_ENV=local` enables fictional seeding, `test` isolates tests, and `pilot` requires `REGISTRY_MODE=live`, uses secure cookies and disables sample receipts. To initialize the latter, run `seed.py` interactively to set the first operator password. It requires an HTTPS loopback origin. The local Dockerfile supports a separate simulation with a persistent /data volume. The hosted review profile runs on Render with a Neon checkpoint. An optional temporary tunnel is available for a separate local review. See the review hosting guide.
 - Auth uses scrypt, opaque expiring HttpOnly SameSite cookies, hashed session tokens, login throttling, same-origin JSON requests with a custom header, permission checks and immediate session revocation on account disablement. Administrative actions use per-user idempotency keys. Case access follows office assignments or the linked resident. Civil and pension intake staff can browse the fictional resident directory. Administrators can manage case assignments. Notes stay within the authoring office. Inboxes are internal. A read flag and a signed-in officer's recorded acknowledgement are separate.
 - Live certificates, findings, decisions and acknowledgements use real TAR writes. SHA-256 over RFC 8785 canonical JSON binds a random 256-bit salt, record data and links. Only a format label and blinded commitment go to DCAP.Web. Verification compares the recalculation, Registry data and checksum, version count and contract checksum at index `version - 1`. A public receipt tests a commitment. For the actual record use the private evidence export and `.venv\Scripts\python.exe verify.py <path-to-export.json>` with the original Registry and chain available. The tool also checks source links in multi-entry bundles. Keep private exports out of Git.
 - Integrity cannot establish lawful authority or factual accuracy. The local chain and its shared test signer do not establish institutional identity. A recipient's assessment is an explicit application action. Anvil and the application database are separate trust boundaries. Failed connections have a limited reconnect attempt. Failed confirmations return an error. A write may reach the chain before a response is lost or SQLite fails. Inspect the TAR and chain before retrying an ambiguous write. There is no automated recovery of orphan writes.
