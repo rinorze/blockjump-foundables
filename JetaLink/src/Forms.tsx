@@ -293,6 +293,21 @@ export function Forms({
               </fieldset>
             </>
           )}
+          {a === "officer" && (
+            <label>
+              {w("officer")}
+              <select name="target" required>
+                <option value="">—</option>
+                {d.agents
+                  .filter((u) => u.org === c?.owner)
+                  .map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.handle}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
           {a === "priority" && priorities}
           {["assign", "share", "unshare"].includes(a) && (
             <label>

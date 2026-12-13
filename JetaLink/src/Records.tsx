@@ -32,6 +32,7 @@ import {
 } from "./model";
 import { Result } from "./Public";
 
+import { ShareReceipt } from "./Share";
 export function Tag({ value }: { value: string }) {
   const { w } = useApp();
   return (
@@ -389,7 +390,22 @@ export function FilePage({ c }: { c: Case }) {
         <div>
           <h1>{c.title}</h1>
           <p>
-            {c.name} · {c.ref} · {c.town}
+            {d.people.some((p) => p.id === c.person) ? (
+              <a href={"#directory/" + c.person}>{c.name}</a>
+            ) : (
+              c.name
+            )}{" "}
+            · {c.ref} · {c.town}
+            {d.owners
+              .filter((o) => o.cid === c.id)
+              .map((o) => (
+                <span key={o.id}>
+                  {" "}
+                  · {t("Assigned to", "Caktuar për")}{" "}
+                  <strong>{o.handle}</strong>{" "}
+                  {!o.enabled && t("(disabled)", "(joaktiv)")}
+                </span>
+              ))}
           </p>
         </div>
         <div className="actions">
@@ -526,6 +542,7 @@ export function FilePage({ c }: { c: Case }) {
                 (!locked ? (
                   <>
                     {button("priority")}
+                    {button("officer")}
                     {rows.length > 0 &&
                       !unresolved.length &&
                       !tasks.some((r) => !r.outcome) &&
@@ -779,6 +796,7 @@ export function RecordPage({ e }: { e: Entry }) {
             </button>
           </div>
           {proof && <Result proof={proof} />}
+          {live && <ShareReceipt e={e} />}
           <details>
             <summary>
               {t("Inspect the submitted copy", "Shiko kopjen e dorëzuar")}

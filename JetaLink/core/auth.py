@@ -8,7 +8,7 @@ from . import db as store
 from .db import need, one
 
 SESSION = "jl_session"
-MEMBER = """SELECT u.id,u.handle,u.org,u.person,o.name AS organization,o.role,u.enabled
+MEMBER = """SELECT u.id,u.handle,u.org,u.person,o.name AS organization,o.role,u.enabled,EXISTS(SELECT 1 FROM managers m WHERE m.uid=u.id) AS manager
           FROM users u JOIN orgs o ON u.org=o.id"""
 _attempts = defaultdict(deque)
 _lock = threading.Lock()
@@ -60,7 +60,7 @@ def login(db, request, response, handle, secret):
         token,
         max_age=28800,
         httponly=True,
-        secure=store.ENV == "pilot",
+        secure=store.ENV in ("pilot", "review"),
         samesite="strict",
     )
     return one(db, MEMBER + " WHERE u.id=?", row["id"])

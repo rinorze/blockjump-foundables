@@ -95,6 +95,16 @@ with sync_playwright() as pw:
     save(civil)
     civil.wait_for_selector(".caseGrid")
     route = civil.url.split("#")[1]
+    button(civil, "Assign officer")
+    field(civil, "target").select_option(index=1)
+    save(civil, "Owner will check the file")
+    expect(civil.locator(".pageTitle")).to_contain_text("Assigned to")
+    issue(civil, "civil")
+    civil.locator(".caseGrid a.item").first.click()
+    check(civil)
+    button(civil, "Record decision")
+    field(civil, "outcome").select_option("retain")
+    save(civil)
     issue(civil, "residence")
     button(civil, "Invite verifier")
     field(civil, "org").select_option(index=1)
@@ -113,7 +123,9 @@ with sync_playwright() as pw:
     social = user("social")
     for actor in [pension, social]:
         view(actor, route)
-        actor.locator(".caseGrid a.item").last.click()
+        actor.locator(".caseGrid a.item").filter(
+            has_text="Residence certificate"
+        ).last.click()
         check(actor)
         button(actor, "Record decision")
         field(actor, "outcome").select_option("retain")
@@ -144,7 +156,9 @@ with sync_playwright() as pw:
     }
     field(resident, "document").set_input_files(source)
     save(resident, "Fictional residence extract supplied in person")
-    resident.locator(".caseGrid a.item").last.click()
+    resident.locator(".caseGrid a.item").filter(
+        has_text="Residence certificate"
+    ).last.click()
     button(resident, "Request correction")
     save(resident, "Please check the recorded district")
     print("New linked resident account, evidence and request passed")
@@ -157,7 +171,9 @@ with sync_playwright() as pw:
     ).click()
     field(civil, "confirm").check()
     save(civil, "Hospital notice belongs to another file")
-    civil.locator(".caseGrid a.item").last.click()
+    civil.locator(".caseGrid a.item").filter(
+        has_text="Residence certificate"
+    ).last.click()
     button(civil, "Correct")
     field(civil, "issue").select_option(index=1)
     field(civil, "evidence").select_option(index=1)
@@ -191,6 +207,9 @@ with sync_playwright() as pw:
     view(civil, "impact/" + str(replacement_id))
     expect(civil.locator(".responseLine")).to_have_count(2)
     civil.locator(".destinations button").last.click()
+    expect(civil.locator(".unchanged .item")).to_have_count(1)
+    button(civil, "Zoom in")
+    button(civil, "Fit graph")
     shot(civil, "branches")
     civil.locator(".trace a[href^='#compare']").click()
     civil.locator(".comparison").wait_for()
@@ -205,7 +224,9 @@ with sync_playwright() as pw:
         field(actor, "outcome").select_option("amend")
         save(actor)
     view(verifier, route)
-    verifier.locator(".caseGrid a.item").last.click()
+    verifier.locator(".caseGrid a.item").filter(
+        has_text="Residence certificate"
+    ).last.click()
     check(verifier)
     expect(verifier.locator(".proof")).to_contain_text("Superseded")
     view(civil, route)
@@ -219,6 +240,10 @@ with sync_playwright() as pw:
     downloaded.value.save_as(export)
     print("Archived, exported", export)
     view(resident, route)
+    outcomes = resident.request.get(URL + "/api/work").json()["reviews"]
+    assert len(outcomes) == 2 and all(
+        x["outcome"] and x["acknowledgement"] for x in outcomes
+    )
     button(resident, "File appeal")
     save(resident, "Request a second look after archival")
     expect(resident.locator(".pageTitle")).to_contain_text("Disputed")
@@ -274,7 +299,31 @@ with sync_playwright() as pw:
     check(civil)
     assert not civil.get_by_role("button", name="Record decision", exact=True).count()
     print("Renewal, revocation and integrity check of revoked copy passed")
+    view(admin, "team")
+    admin.locator("h3 a").filter(has_text="Review office south").first.click()
+    admin.locator(".invite summary").click()
+    admin.locator(".invite input[type=checkbox]").check()
+    button(admin, "Create invitation")
+    link = admin.locator(".invite input[readonly]").input_value()
+    invited = b.new_page()
+    invited.goto(link)
+    invited.locator(".join input[name=handle]").fill("office.manager")
+    manager_secret = secrets.token_urlsafe(17)
+    invited.locator(".join input[name=password]").fill(manager_secret)
+    invited.locator(".join .primary").click()
+    invited.locator(".join [role=status]").wait_for()
+    invited.goto(URL + "/#sign")
+    invited.locator("input[name=handle]").fill("office.manager")
+    invited.locator("input[name=password]").fill(manager_secret)
+    invited.locator("form .primary").click()
+    invited.locator('.rail a[href="#team"]').click()
+    expect(invited.locator(".office")).to_have_count(1)
+    expect(invited.locator(".office")).to_contain_text("south01")
+    expect(invited.get_by_role("button", name="New organization")).to_have_count(0)
+    print("Named assignment and organization-scoped onboarding passed")
     view(civil, "alerts")
+    civil.get_by_role("button", name="Mark read", exact=True).first.click()
+    civil.wait_for_timeout(700)
     button(civil, "Mark all read")
     expect(civil.get_by_role("button", name="Mark all read")).to_be_disabled()
     button(civil, "Sign out")

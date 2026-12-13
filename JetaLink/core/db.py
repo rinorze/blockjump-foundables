@@ -9,10 +9,10 @@ from fastapi import HTTPException
 
 MODE = os.environ.get("REGISTRY_MODE", "demo")
 ENV = os.environ.get("APP_ENV", "local")
-if MODE not in {"demo", "live"} or ENV not in {"local", "pilot", "test"}:
+if MODE not in {"demo", "live"} or ENV not in {"local", "pilot", "test", "review"}:
     raise RuntimeError("Invalid environment")
 PATH = os.getenv("DB_PATH", f"reconcile-{ENV}-{MODE}.sqlite")
-if ENV == "pilot" and MODE != "live":
+if ENV in ("pilot", "review") and MODE != "live":
     raise RuntimeError("Pilot needs a live registry")
 
 
@@ -52,7 +52,12 @@ def migrate():
             "The original JetaLink database is read-only for this version"
         )
     with connect(True) as db:
-        for script in ["002_pilot.sql", "003_delivery.sql", "004_documents.sql"]:
+        for script in [
+            "002_pilot.sql",
+            "003_delivery.sql",
+            "004_documents.sql",
+            "005_accounts.sql",
+        ]:
             db.executescript(
                 (Path("migrations") / script).read_text(encoding="utf-8-sig")
             )

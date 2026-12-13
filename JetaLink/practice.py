@@ -10,7 +10,7 @@ from core.auth import MEMBER
 
 
 def practice():
-    if db.ENV != "local":
+    if db.ENV not in ("local", "review"):
         raise RuntimeError("Only synthetic local data is supported")
     db.migrate()
     title = "Proof of life · amended visit record"

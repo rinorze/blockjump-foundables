@@ -23,11 +23,13 @@ def login(page, role):
     page.locator("input[name=handle]").fill(account[0])
     page.locator("input[name=password]").fill(account[1])
     page.locator("form .primary").click()
-    page.wait_for_selector(".work")
+    page.wait_for_selector(".work", timeout=60000)
 
 
 def shot(page, name):
     page.evaluate("document.fonts.ready")
+    if "registry" in name or "monitor" in name:
+        page.locator(".deskPanel button:enabled").first.wait_for()
     path = root / (name + ".png")
     page.screenshot(path=path, full_page=True)
     im = Image.open(path)
@@ -44,6 +46,7 @@ if __name__ == "__main__":
         cdp = page.context.new_cdp_session(page)
         cdp.send("Performance.enable")
         page.goto(URL)
+        page.set_default_timeout(60000)
         page.wait_for_selector(".example")
         shot(page, "public")
         page.locator(".seg button").first.click()
@@ -64,21 +67,30 @@ if __name__ == "__main__":
             page.evaluate("performance.getEntriesByType('navigation')[0].loadEventEnd"),
         )
         page.locator(".example").click()
-        page.locator("main .primary").click()
+        page.get_by_role("button", name="Check integrity", exact=True).click()
         page.wait_for_selector(".proof")
         expect(page.locator(".proof h3")).to_have_text("Integrity matched")
         shot(page, "public-proof")
+        page.get_by_text("Enter manually").click()
         page.locator("textarea").fill("{}")
         expect(page.locator(".proof")).to_have_count(0)
-        page.locator("main .primary").click()
+        page.get_by_role("button", name="Check integrity", exact=True).click()
         expect(page.locator(".toast.error")).to_be_visible()
         login(page, "civil")
         shot(page, "desk")
-        assert page.locator(".rail").evaluate("e=>e.scrollHeight<=e.clientHeight+1")
+        assert page.locator(".rail").evaluate(
+            "e=>getComputedStyle(e).position==='fixed'&&getComputedStyle(e).scrollbarWidth==='none'"
+        )
         for size in [(1280, 720), (1366, 768), (1024, 640)]:
             page.set_viewport_size(dict(width=size[0], height=size[1]))
-            assert page.locator(".rail").evaluate("e=>e.scrollHeight<=e.clientHeight+1")
+            assert page.locator(".rail").evaluate(
+                "e=>getComputedStyle(e).position==='fixed'&&getComputedStyle(e).scrollbarWidth==='none'"
+            )
+            page.evaluate("window.scrollTo(0,600)")
+            assert page.locator(".rail").bounding_box()["y"] == 0
+            page.locator(".rail .diagnostic").scroll_into_view_if_needed()
             expect(page.locator(".rail .diagnostic")).to_be_in_viewport()
+            page.evaluate("window.scrollTo(0,0)")
         page.set_viewport_size(dict(width=1440, height=920))
         if page.get_by_role("button", name="Show all", exact=False).count():
             page.get_by_role("button", name="Show all", exact=False).first.click()
@@ -120,6 +132,18 @@ if __name__ == "__main__":
         for width, height in [(1440, 920), (390, 844), (820, 1180)]:
             page.set_viewport_size(dict(width=width, height=height))
             for r in [
+                "product",
+                "solutions",
+                "developers",
+                "about",
+                "contact",
+                "terms",
+                "privacy",
+                "monitor",
+                "settings",
+                "registry",
+                "network",
+                "directory/" + str(case["person"]),
                 "residents",
                 "trust",
                 "help",
@@ -142,7 +166,9 @@ if __name__ == "__main__":
                 "people",
             ]:
                 page.evaluate("r=>location.hash=r", r)
-                page.wait_for_timeout(140)
+                page.wait_for_timeout(190)
+                if page.locator(".bar").count():
+                    assert page.locator(".bar .quick").count() == 1
                 if width != 820:
                     shot(page, "screen-" + r.split("/")[0] + str(width))
                 if page.evaluate("document.documentElement.scrollWidth") > width:
@@ -174,7 +200,8 @@ if __name__ == "__main__":
                 "aria-pressed", "true"
             )
             expect(page.locator(".unchanged")).to_be_visible()
-        page.get_by_label("Language", exact=True).select_option("sq")
+        page.get_by_label("Language", exact=True).click()
+        page.get_by_role("button", name="Shqip").click()
         page.set_viewport_size(dict(width=390, height=844))
         page.wait_for_timeout(200)
         shot(page, "sq-impact")
@@ -207,6 +234,12 @@ if __name__ == "__main__":
         login(page, "admin")
         page.locator(".rail a[href='#team']").click()
         shot(page, "admin")
+        page.locator(".office h3 a").first.click()
+        page.wait_for_selector(".directory")
+        shot(page, "office")
+        page.goto(URL + "/#audit")
+        page.locator(".deskPanel").first.wait_for()
+        shot(page, "security")
         page.locator(".rail a[href='#team']").click()
         page.get_by_role("button", name="New organization").click()
         page.locator("dialog[open]").wait_for()

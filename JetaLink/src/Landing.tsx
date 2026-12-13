@@ -1,3 +1,4 @@
+import { Sequence, Solutions, Showcase } from "./Tour";
 import { useState } from "react";
 import {
   ArrowRight,
@@ -67,7 +68,15 @@ export function Header({
 }) {
   const { w, t } = useApp();
   const [show, set] = useState(false);
-  const links = ["how", "institutions", "residents", "trust", "verify"];
+  const links = [
+    "product",
+    "solutions",
+    "how",
+    "verify",
+    "developers",
+    "pilot",
+    "trust",
+  ];
   return (
     <header
       onKeyDown={(e) => {
@@ -113,25 +122,69 @@ export function Header({
 }
 
 export function Footer() {
-  const { t, w } = useApp();
+  const { t, w, live } = useApp();
+  const columns = [
+    [t("Platform", "Platforma"), "product", "how", "verify", "developers"],
+    [
+      t("For people & offices", "Për banorë dhe zyra"),
+      "institutions",
+      "residents",
+      "solutions",
+      "pilot",
+    ],
+    [t("Resources", "Burime"), "trust", "monitor", "help", "contact"],
+    ["Foundables", "about", "privacy", "terms", "sign"],
+  ];
   return (
-    <footer className="wrap foot">
-      <div>
-        <Logo />
-        <small>
-          {t(
-            "A fictional pilot by Foundables. No government connection.",
-            "Pilot imagjinar nga Foundables. Pa lidhje qeveritare.",
-          )}
-        </small>
+    <footer className="siteEnd">
+      <div className="wrap">
+        <div className="endNav">
+          <div>
+            <Logo />
+            <p>
+              {t(
+                "Trace a certificate from its first issue to the last decision that used it.",
+                "Ndiq certifikatën nga lëshimi deri te vendimi i fundit që e përdori.",
+              )}
+            </p>
+            <a className="endProof" href="#verify">
+              <ScanLine />
+              {w("verify")}
+              <ArrowUpRight />
+            </a>
+          </div>
+          {columns.map(([name, ...keys]) => (
+            <div key={name}>
+              <h3>{name}</h3>
+              {keys.map((k) => (
+                <a href={"#" + k} key={k}>
+                  {w(k)}
+                </a>
+              ))}
+            </div>
+          ))}
+        </div>
+        <div className="endLine">
+          <span>
+            © 2026 Foundables · {t("Built in Kosovo", "Krijuar në Kosovë")}
+          </span>
+          <span>
+            {t(
+              "Fictional records · Independent prototype",
+              "Të dhëna imagjinare · Prototip i pavarur",
+            )}{" "}
+            · {live ? "Compellio / Anvil" : t("Simulation", "Simulim")}
+          </span>
+          <button
+            onClick={() => {
+              window.scrollTo(0, 0);
+              document.querySelector<HTMLElement>("header .brand")?.focus();
+            }}
+          >
+            {t("Back to top", "Kthehu lart")} ↑
+          </button>
+        </div>
       </div>
-      <nav>
-        {["how", "pilot", "residents", "trust", "help", "verify"].map((k) => (
-          <a href={"#" + k} key={k}>
-            {w(k)}
-          </a>
-        ))}
-      </nav>
     </footer>
   );
 }
@@ -157,8 +210,8 @@ export function Home({
             {t("Certificate reconciliation", "Pajtimi i certifikatave")}
           </div>
           <h1>
-            {t("One correction.", "Një korrigjim.")}
-            <span>{t("Every decision.", "Çdo vendim.")}</span>
+            {t("A certificate changed.", "Certifikata ndryshoi.")}
+            <span>{t("Who relied on it?", "Kush e përdori?")}</span>
           </h1>
           <p>
             {t(
@@ -252,6 +305,7 @@ export function Home({
           )}
         </div>
       </section>
+      <Sequence />
       <section className="sequence">
         <div className="rowtitle">
           <h2>
@@ -297,6 +351,7 @@ export function Home({
           ))}
         </div>
       </section>
+      <Showcase />
       <section className="focusStory">
         <div>
           <div className="eyebrow">
@@ -313,6 +368,19 @@ export function Home({
               "A home visit confirms proof of life. Later, a medical notice arrives with a different reference. A registrar must check who the notice belongs to before offices rely on it.",
               "Vizita në shtëpi konfirmon dëshminë e jetës. Më vonë arrin një njoftim me referencë tjetër. Zyrtari duhet të sqarojë kujt i përket njoftimi.",
             )}
+          </p>
+          <p>
+            {t(
+              "Kosovo’s National Audit Office documented gaps between pension systems. This example illustrates the risk of missing a decision when evidence changes.",
+              "Zyra Kombëtare e Auditimit dokumentoi mangësi mes sistemeve pensionale. Shembulli ilustron rrezikun e anashkalimit të një vendimi pas ndryshimit të dëshmive.",
+            )}{" "}
+            <a
+              href="https://zka-rks.org/News/NewsArticle/7131"
+              target="_blank"
+              rel="noreferrer"
+            >
+              {t("Read the audit", "Lexo auditimin")} ↗
+            </a>
           </p>
           <a href="#pilot">
             {t("Explore the Kosovo pilot", "Shiko pilotin në Kosovë")}
@@ -352,6 +420,7 @@ export function Home({
           })}
         </div>
       </section>
+      <Solutions />
       <section className="trustBand">
         <Stamp wide />
         <div>
@@ -401,7 +470,7 @@ export function SignIn() {
           <LockKeyhole />
           {t("Controlled pilot", "Pilot i kontrolluar")}
         </div>
-        <h1>{t("Welcome back", "Mirë se erdhe")}</h1>
+        <h1>{t("Sign in to JetaLink", "Hyr në JetaLink")}</h1>
         <p>
           {t(
             "Sign in with your institutional or resident account.",
@@ -415,8 +484,7 @@ export function SignIn() {
             run(async () => {
               await api("login", data);
               await refresh();
-              if (!/^#(case|impact|entry|compare)\/\d+$/.test(location.hash))
-                go("dashboard");
+              if (location.hash === "#sign") go("dashboard");
             });
           }}
         >
@@ -467,11 +535,15 @@ export function SignIn() {
           <summary>{t("Need access?", "Të duhet qasje?")}</summary>
           <p>
             {t(
-              "Ask your pilot administrator for a personal account. Local reviewers can find the generated usernames and passwords in the .local folder inside JetaLink.",
-              "Kërko llogari personale nga administratori. Për provën lokale, përdoruesit dhe fjalëkalimet janë te dosja .local brenda JetaLink.",
+              "Use the invitation from your office or ask the pilot coordinator for a fictional account. Only the administrator can link a resident.",
+              "Përdor ftesën nga zyra ose kërko llogari imagjinare nga koordinatori. Vetëm administratori mund të lidhë banorin.",
             )}
           </p>
         </details>
+        <a href="#accept">
+          {w("accept")} <ArrowRight />
+        </a>
+        <br />
         <a href="#verify">
           <ScanLine />
           {t("Verify without signing in", "Verifiko pa hyrë në llogari")}

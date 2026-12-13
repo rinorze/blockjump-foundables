@@ -1,0 +1,334 @@
+.roster {
+  background: white;
+  border: 1px solid var(--stroke);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.work .roster .item,
+.rosterHead {
+  display: grid;
+  grid-template-columns: 1.7fr 1fr 0.55fr 1.6fr auto;
+  gap: 14px;
+  padding: 17px 20px;
+  font-size: 0.9rem;
+}
+.rosterHead {
+  color: var(--muted);
+  background: var(--soft);
+  font-weight: 750;
+  font-size: 0.8rem;
+  grid-template-columns: 1.7fr 1fr 0.55fr 1.6fr 115px;
+}
+.roster .item:last-child {
+  border: 0;
+}
+.roster a:first-child {
+  justify-content: flex-start;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.roster .item small {
+  font-weight: 540;
+}
+.roster .avatar {
+  flex-shrink: 0;
+  font-size: 0.84rem;
+}
+.roster .item:nth-child(3n) .avatar {
+  background: #edeaff;
+  color: #5734ad;
+}
+.roster .item:nth-child(3n + 1) .avatar {
+  background: #def4ff;
+  color: #065879;
+}
+.officeInfo {
+  display: flex;
+  gap: 15px;
+  flex-wrap: wrap;
+  margin: 14px 0;
+  font-size: 0.83rem;
+  font-weight: 680;
+  color: var(--muted);
+}
+.office {
+  margin-block: 15px;
+  box-shadow: var(--shadow);
+}
+.office .item {
+  flex-wrap: wrap;
+}
+.office .item:last-child {
+  border-bottom: 0;
+}
+.office .item b {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 780px) {
+  .rosterHead,
+  .numFiles {
+    display: none;
+  }
+  .work .roster .item {
+    grid-template-columns: 1fr auto;
+    gap: 9px;
+    padding: 14px;
+  }
+  .roster .item a {
+    flex-wrap: wrap;
+  }
+  .roster .item .outline {
+    padding: 8px;
+  }
+}
+.directory {
+  background: linear-gradient(105deg, #102e70, #214fe1);
+  padding: 26px;
+  color: white;
+  border-radius: 14px;
+  margin-bottom: 24px;
+  overflow-wrap: anywhere;
+}
+.directory :is(.eyebrow, h1, p) {
+  color: white;
+}
+.directory h1 {
+  font-size: 1.8rem;
+  margin: 7px 0;
+}
+.counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  border-top: 1px solid #ffffff4d;
+  padding-top: 18px;
+  margin-top: 18px;
+}
+.counts div {
+  font-size: 0.85rem;
+  flex: 1 1 100px;
+}
+.counts strong {
+  display: block;
+  font-size: 1.6rem;
+}
+.deskPanel {
+  margin-block: 16px;
+  padding: 20px;
+  border-radius: 12px;
+  border: 1px solid var(--stroke);
+  background: white;
+  box-shadow: var(--shadow);
+  overflow-wrap: anywhere;
+}
+.deskPanel h2 {
+  font-size: 1.12rem;
+  margin-bottom: 12px;
+}
+.deskPanel p {
+  margin: 10px 0;
+}
+.deskPanel code {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 0.82rem;
+  color: #385070;
+}
+.deskPanel .item {
+  flex-wrap: wrap;
+}
+.deskPanel .item > div {
+  flex: 1 1 175px;
+}
+.deskQuery {
+  max-width: 460px;
+  margin: 0;
+}
+.mail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-left: 3px solid transparent;
+  padding: 16px;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.mail + .mail {
+  border-top: 1px solid var(--stroke);
+}
+.mailroom {
+  padding: 0;
+  overflow: hidden;
+}
+.mail.fresh {
+  border-left-color: var(--blue);
+  background: #f0f5ff;
+}
+.mail > a {
+  flex: 1 1 345px;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 18px;
+}
+.mail a b {
+  color: var(--ink);
+  display: block;
+  margin-block: 4px;
+}
+.mail > a div {
+  flex: 1;
+}
+.mail > div {
+  display: grid;
+  gap: 12px;
+}
+.mail button {
+  font-size: 0.8rem;
+}
+.invite {
+  margin-block: 12px;
+}
+.inlineCheck {
+  display: flex;
+  gap: 10px;
+  margin: 12px 0;
+  align-items: center;
+}
+.inlineCheck input {
+  width: 18px;
+  margin: 0;
+}
+.office {
+  border: 1px solid var(--stroke);
+  padding: 18px;
+  background: white;
+  border-radius: 12px;
+}
+.office h3 a {
+  justify-content: flex-start;
+  text-align: left;
+}
+.personal .work {
+  max-width: 1150px;
+}
+.personal .work .residentIntro {
+  background: #e9f1ff;
+  padding: 26px;
+  border-left: 4px solid var(--blue);
+}
+.personal .work .residentIntro p {
+  font-size: 1.1rem;
+}
+.personal .rail nav a {
+  font-size: 1rem;
+}
+.personal .work .actions > * {
+  min-height: 46px;
+}
+.personal .work .pageTitle {
+  padding: 22px 0;
+}
+.personal .work .tr:not(.head) {
+  padding-block: 20px;
+}
+@media (max-width: 660px) {
+  .deskPanel:not(.mailroom) {
+    padding: 14px;
+  }
+  .mail > a {
+    gap: 9px;
+  }
+  .mail {
+    padding: 12px;
+  }
+  .mail > div {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .roster {
+    background: white;
+    border: 1px solid var(--stroke);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .work .roster .item,
+  .rosterHead {
+    display: grid;
+    grid-template-columns: 1.7fr 1fr 0.55fr 1.6fr auto;
+    gap: 14px;
+    padding: 17px 20px;
+    font-size: 0.9rem;
+  }
+  .rosterHead {
+    color: var(--muted);
+    background: var(--soft);
+    font-weight: 750;
+    font-size: 0.8rem;
+    grid-template-columns: 1.7fr 1fr 0.55fr 1.6fr 115px;
+  }
+  .roster .item:last-child {
+    border: 0;
+  }
+  .roster a:first-child {
+    justify-content: flex-start;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .roster .item small {
+    font-weight: 540;
+  }
+  .roster .avatar {
+    flex-shrink: 0;
+    font-size: 0.84rem;
+  }
+  .roster .item:nth-child(3n) .avatar {
+    background: #edeaff;
+    color: #5734ad;
+  }
+  .roster .item:nth-child(3n + 1) .avatar {
+    background: #def4ff;
+    color: #065879;
+  }
+  .officeInfo {
+    display: flex;
+    gap: 15px;
+    flex-wrap: wrap;
+    margin: 14px 0;
+    font-size: 0.83rem;
+    font-weight: 680;
+    color: var(--muted);
+  }
+  .office {
+    margin-block: 15px;
+    box-shadow: var(--shadow);
+  }
+  .office .item {
+    flex-wrap: wrap;
+  }
+  .office .item:last-child {
+    border-bottom: 0;
+  }
+  .office .item b {
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 780px) {
+    .rosterHead,
+    .numFiles {
+      display: none;
+    }
+    .work .roster .item {
+      grid-template-columns: 1fr auto;
+      gap: 9px;
+      padding: 14px;
+    }
+    .roster .item a {
+      flex-wrap: wrap;
+    }
+    .roster .item .outline {
+      padding: 8px;
+    }
+  }
+  .directory {
+    padding: 16px;
+  }
+}

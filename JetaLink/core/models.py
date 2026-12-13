@@ -54,6 +54,7 @@ class NewCase(Form):
 class Change(Form):
     revision: int = Field(ge=0, strict=True)
     action: Literal[
+        "officer",
         "assign",
         "priority",
         "note",
@@ -93,6 +94,16 @@ class Change(Form):
 class Check(Form):
     entry: Id
     record: dict
+
+
+class Invite(Form):
+    org: Id
+    manager: StrictBool = False
+
+
+class Accept(Credentials):
+    password: str = Field(min_length=12, max_length=128)
+    token: str = Field(min_length=32, max_length=100)
 
 
 class PublicCheck(Form):

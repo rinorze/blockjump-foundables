@@ -201,6 +201,7 @@ function ResponseLine({ r }: { r: Review }) {
   );
 }
 
+import { Dependency } from "./Dependency";
 export function Trace({
   id,
   compact = false,
@@ -258,47 +259,57 @@ export function Trace({
           </a>
         )}
       </div>
-      <div className="flowboard">
-        <div className="sourceCard">
-          <small>
-            {code(next.cid)} · {w(next.kind)}
-          </small>
-          <a href={"#entry/" + first.id}>
-            v{first.version} · {w("historical")}
-          </a>
-          <a href={"#entry/" + id}>
-            <FileCheck2 />v{next.version} · {w("did_" + next.action)}
-          </a>
-          <small>{next.issuer}</small>
+      {compact ? (
+        <div className="flowboard">
+          <div className="sourceCard">
+            <small>
+              {code(next.cid)} · {w(next.kind)}
+            </small>
+            <a href={"#entry/" + first.id}>
+              v{first.version} · {w("historical")}
+            </a>
+            <a href={"#entry/" + id}>
+              <FileCheck2 />v{next.version} · {w("did_" + next.action)}
+            </a>
+            <small>{next.issuer}</small>
+          </div>
+          <div className="destinations">
+            {(compact ? rows.slice(0, 3) : rows).map((r) => (
+              <button
+                key={r.id}
+                aria-pressed={r.id === focus.id}
+                onClick={() => select(r.id)}
+              >
+                <Building2 />
+                <span>
+                  {record(r.decision).issuer}
+                  <small>
+                    {w("decision")} #{r.decision} ·{" "}
+                    {r.outcome
+                      ? w("resolved")
+                      : r.acknowledgement
+                        ? w("acknowledged")
+                        : t("Pending", "Në pritje")}
+                  </small>
+                </span>
+                <i
+                  className={
+                    r.outcome ? "done" : r.acknowledgement ? "progress" : ""
+                  }
+                />
+              </button>
+            ))}
+          </div>
         </div>
-        <div className="destinations">
-          {(compact ? rows.slice(0, 3) : rows).map((r) => (
-            <button
-              key={r.id}
-              aria-pressed={r.id === focus.id}
-              onClick={() => select(r.id)}
-            >
-              <Building2 />
-              <span>
-                {record(r.decision).issuer}
-                <small>
-                  {w("decision")} #{r.decision} ·{" "}
-                  {r.outcome
-                    ? w("resolved")
-                    : r.acknowledgement
-                      ? w("acknowledged")
-                      : t("Pending", "Në pritje")}
-                </small>
-              </span>
-              <i
-                className={
-                  r.outcome ? "done" : r.acknowledgement ? "progress" : ""
-                }
-              />
-            </button>
-          ))}
-        </div>
-      </div>
+      ) : (
+        <Dependency
+          next={next}
+          rows={rows}
+          focus={focus}
+          select={select}
+          outside={unaffected}
+        />
+      )}
       <div className="traceFoot">
         <div>
           <b>
@@ -412,6 +423,53 @@ export function Queue() {
             )}
           </p>
         </div>
+      </div>
+      <div className="reviewCounts">
+        {(
+          [
+            [
+              "disputed",
+              t("Open issues", "Çështje të hapura"),
+              d.issues.filter((i) => !i.resolved).length,
+            ],
+            [
+              "receipt",
+              t("Awaiting receipt", "Në pritje të pranimit"),
+              d.reviews.filter((r) => !r.acknowledgement).length,
+            ],
+            [
+              "assess",
+              t("Reassessment due", "Në rishqyrtim"),
+              d.reviews.filter((r) => r.acknowledgement && !r.outcome).length,
+            ],
+            [
+              "resolved",
+              t("Reassessed", "Rishqyrtuar"),
+              d.reviews.filter((r) => r.outcome).length,
+            ],
+          ] as const
+        ).map(([key, name, n]) => (
+          <button
+            key={key}
+            aria-pressed={filter === key}
+            onClick={() => set(filter === key ? "all" : key)}
+          >
+            <small>{name}</small>
+            <b>{n}</b>
+            <i
+              style={{
+                width:
+                  (100 * n) /
+                    Math.max(
+                      1,
+                      d.reviews.length +
+                        d.issues.filter((i) => !i.resolved).length,
+                    ) +
+                  "%",
+              }}
+            />
+          </button>
+        ))}
       </div>
       <div className="tools">
         <label className="search">
@@ -786,6 +844,54 @@ export function ResidentIntro() {
         </select>
       </div>
       <Tag value={file.state} />
+      <ol className="myJourney">
+        {[
+          [w("created"), true],
+          [
+            t("Evidence on file", "Dëshmia në dosje"),
+            d.entries.some((e) => e.cid === file.id),
+          ],
+          [
+            t("Issues cleared", "Çështjet u zgjidhën"),
+            !count && d.issues.some((i) => i.cid === file.id),
+          ],
+          [
+            t("Decision recorded", "Vendimi u regjistrua"),
+            d.entries.some((e) => e.cid === file.id && e.kind === "decision"),
+          ],
+          [w("resolved"), ["resolved", "archived"].includes(file.state)],
+        ].map(([label, ok], i) =>
+          i === 2 && !d.issues.some((v) => v.cid === file.id) ? null : (
+            <li key={i} className={ok ? "isDone" : ""}>
+              <span>{ok ? "✓" : "○"}</span>
+              {label}
+            </li>
+          ),
+        )}
+      </ol>
+      {tasks.map((r) => (
+        <a className="item" key={r.id} href={"#impact/" + r.replacement}>
+          {d.entries.find((e) => e.id === r.decision)?.issuer} ·{" "}
+          {r.acknowledgement
+            ? t("Your decision is being reviewed", "Vendimi yt po rishikohet")
+            : t("Waiting for the office", "Në pritje të zyrës")}
+          <ArrowRight />
+        </a>
+      ))}
+      {d.reviews
+        .filter((r) => r.cid === file.id && r.outcome)
+        .map((r) => {
+          const outcome = d.entries.find((e) => e.id === r.outcome)!;
+          return (
+            <a className="item" key={r.id} href={"#entry/" + outcome.id}>
+              <div>
+                {outcome.issuer} · {w(outcome.record.outcome!)}
+                <small>{outcome.record.body}</small>
+              </div>
+              <ArrowRight />
+            </a>
+          );
+        })}
       <p>
         {count
           ? t(

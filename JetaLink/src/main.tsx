@@ -26,12 +26,27 @@ import "@fontsource-variable/manrope";
 import "@fontsource-variable/source-serif-4/wght-italic.css";
 import "./style.css";
 import "./experience.css";
+import "./blue.css";
+import {
+  PanelLeft,
+  Network,
+  Database,
+  Shield,
+  UserRound,
+  FileText,
+} from "lucide-react";
 import { ChevronDown, Globe2, ChartNoAxesCombined } from "lucide-react";
 
-const getRoute = () => location.hash.slice(1) || "home";
+const getRoute = () => {
+  const path = location.hash.slice(1);
+  if (path === "portal") return "dashboard";
+  if (path === "admin") return "team";
+  if (path === "status") return "monitor";
+  return path || "home";
+};
 function App() {
   const [sq, lang] = useState(localStorage.lang === "sq"),
-    [large, size] = useState(localStorage.large === "true");
+    [compact, fold] = useState(localStorage.rail === "small");
   const t = (en: string, al: string) => (sq ? al : en),
     w = (key: string) =>
       (words[key] || words[key.replace(/^did_/, "")])?.[+sq] || key;
@@ -56,6 +71,15 @@ function App() {
       "institutions",
       "help",
       "trust",
+      "product",
+      "solutions",
+      "developers",
+      "about",
+      "contact",
+      "privacy",
+      "terms",
+      "monitor",
+      "accept",
     ].includes(page);
   async function refresh() {
     set(await api("work"));
@@ -91,6 +115,10 @@ function App() {
     }
   }
   useEffect(() => {
+    const resize = () => {
+      if (window.innerWidth > 960) toggle(false);
+    };
+    window.addEventListener("resize", resize);
     const onNav = () => {
       navigate(getRoute());
       toggle(false);
@@ -106,7 +134,10 @@ function App() {
         diagnostics();
       })
       .catch(() => fail(w("connection")));
-    return () => removeEventListener("hashchange", onNav);
+    return () => {
+      removeEventListener("hashchange", onNav);
+      window.removeEventListener("resize", resize);
+    };
   }, []);
   // Refresh between offices without replacing an open form or its revision.
   useEffect(() => {
@@ -143,37 +174,60 @@ function App() {
     document.title =
       page === "home" ? "JetaLink · Foundables" : w(page) + " · JetaLink";
     localStorage.lang = sq ? "sq" : "en";
-    localStorage.large = String(large);
-    document.documentElement.classList.toggle("large", large);
-  }, [route, sq, large]);
+    localStorage.rail = compact ? "small" : "wide";
+  }, [route, sq, compact]);
   useEffect(() => {
-    const timer = setTimeout(() => say(""), 3500);
-    return () => clearTimeout(timer);
-  }, [msg]);
+    if (drawer)
+      document.querySelector<HTMLButtonElement>(".brandrow button")?.focus();
+  }, [drawer]);
   const language = (
-    <div className="locale">
-      <Globe2 />
-      <span aria-hidden="true">{sq ? "SQ" : "EN"}</span>
-      <ChevronDown />
-      <select
-        value={sq ? "sq" : "en"}
-        aria-label={t("Language", "Gjuha")}
-        onChange={(e) => lang(e.target.value === "sq")}
-      >
-        <option value="en">English</option>
-        <option value="sq">Shqip</option>
-      </select>
-    </div>
-  );
-  const zoom = (
-    <button
-      aria-pressed={large}
-      aria-label={t("Larger text", "Tekst më i madh")}
-      className="icon"
-      onClick={() => size(!large)}
+    <details
+      className="languages"
+      key={route + "-" + sq}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget))
+          e.currentTarget.open = false;
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.currentTarget.open = false;
+          e.currentTarget.querySelector("summary")?.focus();
+        }
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          e.currentTarget.open = true;
+          const choices = Array.from(
+            e.currentTarget.querySelectorAll("button"),
+          );
+          choices[
+            (choices.indexOf(document.activeElement as HTMLButtonElement) + 1) %
+              2
+          ].focus();
+        }
+      }}
     >
-      Aa
-    </button>
+      <summary aria-label={t("Language", "Gjuha")}>
+        <Globe2 />
+        {sq ? "SQ" : "EN"}
+        <ChevronDown />
+      </summary>
+      <div>
+        {["English", "Shqip"].map((s, i) => (
+          <button
+            key={s}
+            lang={i ? "sq" : "en"}
+            aria-pressed={!!i === sq}
+            onClick={(e) => {
+              lang(!!i);
+              e.currentTarget.closest("details")!.open = false;
+            }}
+          >
+            {s}
+            {!!i === sq && <Check />}
+          </button>
+        ))}
+      </div>
+    </details>
   );
   if (!mode)
     return (
@@ -192,19 +246,29 @@ function App() {
     cases: FolderOpen,
     certificates: FileCheck2,
     reviews: GitBranch,
-    ...(d?.user.role !== "citizen" ? { insights: ChartNoAxesCombined } : {}),
+    ...(d?.user.role !== "citizen"
+      ? { network: Network, insights: ChartNoAxesCombined, registry: Database }
+      : { documents: FileText }),
     alerts: Bell,
     ...(d && canCreate(d.user) ? { people: Users } : {}),
-    ...(d?.user.role === "admin" ? { team: Building2 } : {}),
+    ...(d?.user.role === "admin"
+      ? { team: Building2, audit: Shield }
+      : d?.user.manager
+        ? { team: Building2 }
+        : {}),
   };
   const selected =
-    page === "case"
-      ? "cases"
-      : page === "impact"
-        ? "reviews"
-        : ["entry", "compare"].includes(page)
-          ? "certificates"
-          : page;
+    page === "office"
+      ? "team"
+      : page === "directory"
+        ? "people"
+        : page === "case"
+          ? "cases"
+          : page === "impact"
+            ? "reviews"
+            : ["entry", "compare"].includes(page)
+              ? "certificates"
+              : page;
   return (
     <C.Provider
       value={{
@@ -224,17 +288,19 @@ function App() {
     >
       {pub || !d ? (
         <Public
-          language={
-            <>
-              {zoom}
-              {language}
-            </>
-          }
+          language={<>{language}</>}
           logged={!!d}
           page={pub ? page : "sign"}
         />
       ) : (
-        <div className={"layout " + (drawer ? "expanded" : "")}>
+        <div
+          className={
+            "layout " +
+            (compact ? "fold " : "") +
+            (d.user.role === "citizen" ? "personal " : "") +
+            (drawer ? "expanded" : "")
+          }
+        >
           {drawer && (
             <button
               className="veil"
@@ -242,7 +308,13 @@ function App() {
               onClick={() => toggle(false)}
             />
           )}
-          <aside className="rail">
+          <aside
+            className="rail"
+            aria-label={t("Workspace", "Hapësira")}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") toggle(false);
+            }}
+          >
             <div className="brandrow">
               <Logo />
               <button
@@ -253,7 +325,7 @@ function App() {
                 <X />
               </button>
             </div>
-            <div className="account">
+            <a href="#settings" title={d.user.organization} className="account">
               <span className="avatar">{d.user.handle[0].toUpperCase()}</span>
               <div>
                 <b>{d.user.organization}</b>
@@ -261,7 +333,7 @@ function App() {
                   {d.user.handle} · {w(d.user.role)}
                 </small>
               </div>
-            </div>
+            </a>
             <nav>
               {Object.entries(links).map(([k, I]) => {
                 const n =
@@ -274,23 +346,27 @@ function App() {
                 return (
                   <a
                     key={k}
+                    title={w(k)}
+                    aria-label={w(k)}
                     href={"#" + k}
                     onClick={() => toggle(false)}
                     aria-current={k === selected ? "page" : undefined}
                   >
                     <I />
-                    {w(k)}
+                    <span>{w(k)}</span>
                     {!!n && <b>{n}</b>}
                   </a>
                 );
               })}
             </nav>
             <div className="railbottom">
-              <a href="#verify">
+              <a href="#verify" title={w("verify")} aria-label={w("verify")}>
                 <ShieldCheck />
-                {w("verify")}
+                <span>{w("verify")}</span>
               </a>
               <button
+                aria-label={t("Sign out", "Dil")}
+                title={t("Sign out", "Dil")}
                 onClick={() =>
                   run(async () => {
                     await api("logout", {});
@@ -300,9 +376,14 @@ function App() {
                 }
               >
                 <LogOut />
-                {t("Sign out", "Dil")}
+                <span>{t("Sign out", "Dil")}</span>
               </button>
-              <button className="diagnostic" onClick={diagnostics}>
+              <button
+                aria-label={w("monitor") + " " + registry}
+                title={w("monitor") + " " + registry}
+                className="diagnostic"
+                onClick={diagnostics}
+              >
                 <i
                   className={!registry || registry === "offline" ? "red" : ""}
                 />
@@ -318,8 +399,16 @@ function App() {
               </button>
             </div>
           </aside>
-          <div className="surface">
+          <div className="surface" inert={drawer || undefined}>
             <div className="bar">
+              <button
+                className="icon toggleRail"
+                aria-label={t("Toggle sidebar", "Ndrysho menynë anësore")}
+                aria-expanded={!compact}
+                onClick={() => fold(!compact)}
+              >
+                <PanelLeft />
+              </button>
               <button
                 className="mobile icon"
                 aria-label={t("Menu", "Menyja")}
@@ -328,19 +417,64 @@ function App() {
                 <Menu />
               </button>
               <span className="crumb">
-                Foundables
+                <a href="#dashboard">
+                  {d.user.role === "citizen"
+                    ? t("My portal", "Portali im")
+                    : d.user.role === "admin"
+                      ? t("Administration", "Administrimi")
+                      : d.user.organization}
+                </a>
                 <ChevronRight />
                 {w(selected)}
               </span>
-              <QuickFind key={route} />
+              <QuickFind key={"search-" + route} />
               <span className="tag">
                 {live
                   ? t("Local chain", "Zinxhir lokal")
                   : t("Simulation", "Simulim")}{" "}
                 · {t("Fictional", "Imagjinar")}
               </span>
-              {zoom}
+
+              <a className="icon bell" href="#alerts" aria-label={w("alerts")}>
+                <Bell />
+                {!!d.alerts.find((a) => !a.seen) && <i />}
+              </a>
               {language}
+              <details
+                className="languages"
+                key={"profile-" + route}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.currentTarget.open = false;
+                    e.currentTarget.querySelector("summary")?.focus();
+                  }
+                }}
+                onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget))
+                    e.currentTarget.open = false;
+                }}
+              >
+                <summary aria-label={w("settings")}>
+                  <UserRound />
+                </summary>
+                <div>
+                  <a href="#settings">
+                    {d.user.handle} · {w("settings")}
+                  </a>
+                  <a href="#sign">{t("Switch account", "Ndërro llogarinë")}</a>
+                  <button
+                    onClick={() =>
+                      run(async () => {
+                        await api("logout", {});
+                        set(undefined);
+                        go("sign");
+                      })
+                    }
+                  >
+                    {w("logout")}
+                  </button>
+                </div>
+              </details>
               <button
                 aria-label={t("Refresh", "Rifresko")}
                 className="icon"

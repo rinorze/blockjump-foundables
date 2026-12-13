@@ -64,6 +64,7 @@ export type User = {
   org: number;
   role: string;
   enabled: number;
+  manager: number;
   person?: number;
 };
 export type Work = {
@@ -72,6 +73,9 @@ export type Work = {
   people: { id: number; name: string; town: string; ref: string }[];
   assignments: { org: number; cid: number }[];
   users: User[];
+  owners: { cid: number; id: number; handle: string; enabled: number }[];
+  agents: { id: number; handle: string; org: number }[];
+  security: { stamp: string; action: string; actor?: number; body: string }[];
   cases: Case[];
   reviews: Review[];
   issues: Issue[];
@@ -91,6 +95,7 @@ export type Work = {
     action: string;
     stamp: string;
     seen: number;
+    review?: number;
   }[];
   checks: {
     id: number;
@@ -106,6 +111,7 @@ export type Work = {
 export type Proof = {
   ok: boolean;
   computed: string;
+  checkedAt: string;
   registry: string;
   contract?: string;
   latest: number;
@@ -214,6 +220,34 @@ export const words: Record<string, [string, string]> = {
   did_request: ["Correction requested", "U kërkua korrigjim"],
   did_appeal: ["Appeal filed", "U paraqit ankesa"],
   did_evidence: ["Evidence added", "U shtua dëshmia"],
+  product: ["Product", "Produkti"],
+  solutions: ["Solutions", "Zgjidhjet"],
+  developers: ["Developers", "Zhvilluesit"],
+  privacy: ["Privacy", "Privatësia"],
+  terms: ["Terms", "Kushtet"],
+  about: ["About Foundables", "Rreth Foundables"],
+  contact: ["Contact", "Kontakt"],
+  settings: ["Account", "Llogaria"],
+  audit: ["Access history", "Historiku i qasjes"],
+  officer: ["Assign officer", "Cakto zyrtarin"],
+  did_officer: ["Officer assigned", "U caktua zyrtari"],
+  invite: ["Invite member", "Fto anëtar"],
+  accept: ["Join your office", "Bashkohu me zyrën"],
+  expiredInvite: [
+    "Invitation expired or already used.",
+    "Ftesa ka skaduar ose është përdorur.",
+  ],
+  denied: ["Unsuccessful sign-in", "Hyrje e pasuksesshme"],
+  logout: ["Signed out", "Doli nga llogaria"],
+  signinEvent: ["Signed in", "Hyri në llogari"],
+  directory: ["Resident profile", "Profili i banorit"],
+  office: ["Office profile", "Profili i zyrës"],
+  network: ["Dependencies", "Varësitë"],
+  documents: ["My evidence", "Dëshmitë e mia"],
+  monitor: ["System status", "Gjendja e sistemit"],
+  member: ["Account created", "Llogaria u krijua"],
+  enable: ["Account enabled", "Llogaria u aktivizua"],
+  disable: ["Account disabled", "Llogaria u çaktivizua"],
   did_assign: ["Office assigned", "U caktua zyra"],
   did_share: ["Verifier invited", "U ftua verifikuesi"],
   did_priority: ["Priority changed", "Prioriteti ndryshoi"],

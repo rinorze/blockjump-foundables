@@ -6,12 +6,11 @@ import {
   Queue,
   ResidentIntro,
 } from "./Impact";
+import { Desk, Directory } from "./Desk";
 import { useState } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
-  Bell,
-  CheckCheck,
   ChevronLeft,
   ChevronRight,
   FileCheck2,
@@ -40,7 +39,7 @@ import {
 import { Item, Tag, FilePage, RecordPage } from "./Records";
 
 function Cases({ rows }: { rows: Case[] }) {
-  const { t, w } = useApp();
+  const { t, w, data: d } = useApp();
   return (
     <div className="table">
       <div className="tr head">
@@ -54,7 +53,9 @@ function Cases({ rows }: { rows: Case[] }) {
           <div>
             <b>{c.title}</b>
             <small>
-              {code(c.id)} · {c.name}
+              {code(c.id)} · {c.name}{" "}
+              {d.owners.some((o) => o.cid === c.id) &&
+                " · @" + d.owners.find((o) => o.cid === c.id)?.handle}
             </small>
           </div>
           <Tag value={c.priority} />
@@ -72,11 +73,37 @@ export function Workspace({ page, id }: { page: string; id: number }) {
   const { data: d, t, w, open, run, refresh } = useApp();
   const [query, search] = useState(""),
     [filter, select] = useState(() =>
-      page === "cases" ? location.hash.split("/")[1] || "" : "",
+      page === "cases" && location.hash.split("/")[1] !== "active"
+        ? location.hash.split("/")[1] || ""
+        : "",
     ),
     [secondary, narrow] = useState(""),
     [sort, order] = useState("updated"),
     [offset, step] = useState(0);
+  const [view, switchView] = useState(
+    location.hash.split("/")[1] === "active" ||
+      location.hash.split("/")[1] === "latest"
+      ? location.hash.split("/")[1]
+      : "",
+  );
+  const scopes = (choices: string[][]) => (
+    <div className="scopes">
+      {choices.map(([k, label]) => (
+        <button
+          key={k}
+          aria-pressed={view === k}
+          onClick={() => {
+            switchView(k);
+            step(0);
+            select("");
+            narrow("");
+          }}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
   const user = d.user,
     admin = user.role === "admin",
     citizen = user.role === "citizen",
@@ -135,6 +162,7 @@ export function Workspace({ page, id }: { page: string; id: number }) {
             value={filter}
             onChange={(e) => {
               select(e.target.value);
+              if (e.target.value) switchView("");
               step(0);
             }}
           >
@@ -243,6 +271,19 @@ export function Workspace({ page, id }: { page: string; id: number }) {
       <div className="actions">{button}</div>
     </div>
   );
+  if (
+    [
+      "registry",
+      "network",
+      "settings",
+      "alerts",
+      "audit",
+      "documents",
+    ].includes(page)
+  )
+    return <Desk page={page} />;
+  if (page === "office" || page === "directory")
+    return <Directory office={page === "office"} id={id} />;
   if (page === "case") {
     let c = d.cases.find((x) => x.id === id);
     return c ? <FilePage c={c} /> : <p>{w("missing")}</p>;
@@ -256,9 +297,23 @@ export function Workspace({ page, id }: { page: string; id: number }) {
     const rows = d.cases
       .filter(
         (c) =>
+          (!view ||
+            (view === "active"
+              ? !["resolved", "archived"].includes(c.state)
+              : view === "mine"
+                ? d.owners.some((o) => o.cid === c.id && o.id === user.id)
+                : c.state === view)) &&
           (!filter || c.state === filter) &&
           (!secondary || secondary === c.priority) &&
-          find(c.title, c.name, c.town, c.ref, c.organization, code(c.id)),
+          find(
+            c.title,
+            c.name,
+            c.town,
+            c.ref,
+            c.organization,
+            code(c.id),
+            d.owners.find((o) => o.cid === c.id)?.handle,
+          ),
       )
       .sort((a, b) =>
         sort === "name"
@@ -270,6 +325,14 @@ export function Workspace({ page, id }: { page: string; id: number }) {
     return (
       <>
         {title(canCreate(user) && add)}
+        {scopes([
+          ["", t("All cases", "Të gjitha rastet")],
+          ["active", t("Active", "Aktive")],
+          ...(canCreate(user)
+            ? [["mine", t("Assigned to me", "Caktuar për mua")]]
+            : []),
+          ["archived", w("archived")],
+        ])}
         {tools(["open", "disputed", "review", "resolved", "archived"], true)}
         <Cases rows={rows.slice(offset, offset + 8)} />
         {pages(rows.length)}
@@ -284,6 +347,10 @@ export function Workspace({ page, id }: { page: string; id: number }) {
     const rows = d.entries
       .filter(
         (e) =>
+          (!view ||
+            (view === "latest"
+              ? types.includes(e.kind) && active(e, d.entries)
+              : e.kind === view)) &&
           (!filter || e.kind === filter) &&
           (!secondary || phase(e) === secondary) &&
           find(
@@ -315,6 +382,12 @@ export function Workspace({ page, id }: { page: string; id: number }) {
     return (
       <>
         {title(eligible && action("issue"))}
+        {scopes([
+          ["", t("All versions", "Të gjitha versionet")],
+          ["latest", t("Latest certificates", "Certifikatat e fundit")],
+          ["decision", t("Decisions", "Vendimet")],
+          ["receipt", t("Receipts", "Konfirmimet")],
+        ])}
         {tools([...types, "decision", "receipt", "finding"], true)}
         <div className="table ledger">
           <div className="tr head">
@@ -362,56 +435,114 @@ export function Workspace({ page, id }: { page: string; id: number }) {
       </>
     );
   if (page === "people" && canCreate(user)) {
-    const rows = d.people.filter((x) => find(x.name, x.ref, x.town));
+    const rows = d.people.filter(
+      (x) =>
+        find(x.name, x.ref, x.town) &&
+        (!filter ||
+          d.cases.some((c) => c.person === x.id && c.state === filter)),
+    );
     return (
       <>
         {title(action("person"))}
-        {tools([])}
-        {rows.slice(offset, offset + 8).map((p) => (
-          <div className="item" key={p.id}>
-            <span className="avatar">{p.name[0]}</span>
-            <div>
-              <b>{p.name}</b>
-              <small>
-                {p.ref} · {p.town}
-              </small>
-            </div>
-            <button
-              className="outline"
-              onClick={() => open("create", undefined, p.id)}
-            >
-              {w("create")}
-            </button>
+        {tools(["open", "disputed", "review", "resolved", "archived"])}
+        <section className="roster">
+          <div className="rosterHead">
+            <span>{w("citizen")}</span>
+            <span>{t("Municipality", "Komuna")}</span>
+            <span>{w("cases")}</span>
+            <span>{t("Latest case", "Rasti i fundit")}</span>
           </div>
-        ))}
+          {rows.slice(offset, offset + 8).map((p) => {
+            const list = d.cases.filter((c) => c.person === p.id);
+            return (
+              <div className="item" key={p.id}>
+                <a href={"#directory/" + p.id}>
+                  <span className="avatar">
+                    {p.name
+                      .split(" ")
+                      .filter(Boolean)
+                      .slice(0, 2)
+                      .map((s) => s[0])
+                      .join("")}
+                  </span>
+                  <div>
+                    {p.name}
+                    <small>{p.ref}</small>
+                  </div>
+                </a>
+                <span>{p.town}</span>
+                <span className="numFiles">{list.length}</span>
+                <div>
+                  {list[0] ? (
+                    <a href={"#case/" + list[0].id}>
+                      {code(list[0].id)} <Tag value={list[0].state} />
+                    </a>
+                  ) : (
+                    "—"
+                  )}
+                </div>
+                <button
+                  className="outline"
+                  onClick={() => open("create", undefined, p.id)}
+                >
+                  {w("create")}
+                </button>
+              </div>
+            );
+          })}
+          {!rows.length && <p className="empty">{w("empty")}</p>}
+        </section>
         {pages(rows.length)}
       </>
     );
   }
-  if (page === "team" && admin)
+  if (page === "team" && !admin && !user.manager)
+    return <p className="notice">{w("forbidden")}</p>;
+  if (page === "team" && (admin || user.manager))
     return (
       <>
         {title(
-          <>
-            {action("org")}
-            {action("user")}
-          </>,
+          admin && (
+            <>
+              {action("org")}
+              {action("user")}
+            </>
+          ),
         )}
-        {tools([])}
+        {tools(admin ? [...new Set(d.orgs.map((o) => o.role))] : [])}
         {d.orgs
-          .filter((o) =>
-            find(
-              o.name,
-              w(o.role),
-              ...d.users.filter((u) => u.org === o.id).map((u) => u.handle),
-            ),
+          .filter(
+            (o) =>
+              (admin || o.id === user.org) &&
+              (!filter || filter === o.role) &&
+              find(
+                o.name,
+                w(o.role),
+                ...d.users.filter((u) => u.org === o.id).map((u) => u.handle),
+              ),
           )
           .map((o) => (
             <section className="office" key={o.id}>
               <h3>
                 <Landmark />
-                {o.name} · {w(o.role)}
+                <a href={"#office/" + o.id}>
+                  {o.name} · {w(o.role)} <ArrowUpRight />
+                </a>
               </h3>
+              <div className="officeInfo">
+                <span>
+                  {t("Enabled members", "Anëtarë aktivë")} ·{" "}
+                  {d.users.filter((u) => u.org === o.id && u.enabled).length}
+                </span>
+                <span>
+                  {w("cases")} ·{" "}
+                  {d.assignments.filter((a) => a.org === o.id).length}
+                </span>
+                <span>
+                  {t("Pending reviews", "Në pritje")} ·{" "}
+                  {d.reviews.filter((r) => r.org === o.id && !r.outcome).length}
+                </span>
+              </div>
               <p className="abilities">
                 {permissions[o.role]?.length
                   ? t("Can issue", "Mund të lëshojë") +
@@ -444,13 +575,15 @@ export function Workspace({ page, id }: { page: string; id: number }) {
                     <span className="avatar">
                       {u.handle.charAt(0).toUpperCase()}
                     </span>
-                    <b>{u.handle}</b>
+                    <b>
+                      {u.handle} {u.manager ? t("· Manager", "· Menaxher") : ""}
+                    </b>
                     <span className={u.enabled ? "tag green" : "tag rose"}>
                       {u.enabled
                         ? t("Enabled", "Aktive")
                         : t("Disabled", "Joaktive")}
                     </span>
-                    {u.id !== user.id && (
+                    {u.id !== user.id && (admin || !u.manager) && (
                       <button
                         className="outline"
                         onClick={() => {
@@ -482,40 +615,6 @@ export function Workspace({ page, id }: { page: string; id: number }) {
           ))}
       </>
     );
-  if (page === "alerts")
-    return (
-      <>
-        {title(
-          <button
-            className="outline"
-            disabled={!d.alerts.some((a) => !a.seen)}
-            onClick={() =>
-              run(async () => {
-                await api("seen", {});
-                await refresh();
-              })
-            }
-          >
-            <CheckCheck />
-            {t("Mark all read", "Shëno të lexuara")}
-          </button>,
-        )}
-        {d.alerts.slice(offset, offset + 8).map((a) => (
-          <a key={a.id} className="item" href={"#case/" + a.cid}>
-            <Bell />
-            <div>
-              <b>
-                {code(a.cid)} · {w("did_" + a.action)}
-              </b>
-              <small>{time(a.stamp)}</small>
-            </div>
-            {!a.seen && <span className="tag">{t("New", "E re")}</span>}
-            <ChevronRight />
-          </a>
-        ))}
-        {pages(d.alerts.length)}
-      </>
-    );
   const activeCases = d.cases.filter(
     (x) => !["resolved", "archived"].includes(x.state),
   );
@@ -524,13 +623,13 @@ export function Workspace({ page, id }: { page: string; id: number }) {
       FolderOpen,
       t("Active cases", "Raste aktive"),
       activeCases.length,
-      "cases",
+      "cases/active",
     ],
     [
       FileCheck2,
       t("Certificates", "Certifikata"),
       certs.length,
-      "certificates",
+      "certificates/latest",
     ],
     [
       GitBranch,
@@ -552,7 +651,9 @@ export function Workspace({ page, id }: { page: string; id: number }) {
     ? t("My records", "Dokumentet e mia")
     : user.role === "verifier"
       ? t("Verification desk", "Zyra e verifikimit")
-      : t("Operations overview", "Përmbledhja e punës");
+      : admin
+        ? t("Platform administration", "Administrimi i platformës")
+        : t("Operations overview", "Përmbledhja e punës");
   return (
     <>
       <div className="pageTitle">
@@ -589,6 +690,20 @@ export function Workspace({ page, id }: { page: string; id: number }) {
               <ArrowUpRight />
             </a>
           ))}
+        </div>
+      )}
+      {admin && (
+        <div className="actions">
+          <a className="primary" href="#team">
+            {w("team")} · {d.orgs.length}
+          </a>
+          <a className="outline" href="#audit">
+            {w("audit")} · {d.users.filter((u) => u.enabled).length}{" "}
+            {t("active accounts", "llogari aktive")}
+          </a>
+          <a href="#registry">
+            {w("monitor")} <ArrowRight />
+          </a>
         </div>
       )}
       {citizen ? <ResidentIntro /> : <Overview />}

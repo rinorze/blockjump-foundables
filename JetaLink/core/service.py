@@ -60,13 +60,34 @@ def notify(db, cid, action, org=None, review=None):
         )
 
 
+def backfill(db, uid):
+    """Make outstanding requests discoverable after onboarding or reactivation."""
+    pending = many(
+        db,
+        """
+      SELECT r.* FROM reviews r JOIN users u ON u.org=r.org
+      WHERE u.id=? AND r.outcome IS NULL AND NOT EXISTS (
+        SELECT 1 FROM deliveries d JOIN alerts a ON d.alert=a.id
+        WHERE d.review=r.id AND a.user=u.id)""",
+        uid,
+    )
+    for task in pending:
+        aid = db.execute(
+            "INSERT INTO alerts(cid,user,action,stamp) VALUES(?,?,'affected',?)",
+            (task["cid"], uid, now()),
+        ).lastrowid
+        db.execute("INSERT INTO deliveries VALUES(?,?)", (task["id"], aid))
+
+
 def member(db, data):
     org = one(db, "SELECT * FROM orgs WHERE id=?", data.org)
     need(org and (org["role"] == "citizen") == bool(data.person), "invalid", 422)
-    return db.execute(
+    uid = db.execute(
         "INSERT INTO users(handle,password,org,person) VALUES(?,?,?,?)",
         (data.handle, password(data.password), data.org, data.person),
     ).lastrowid
+    backfill(db, uid)
+    return uid
 
 
 def person(db, data):
@@ -82,11 +103,39 @@ def institution(db, org):
     return item
 
 
+def directory(u):
+    """Intake authors can finish intake. New offices only see assigned subjects."""
+    if u["role"] == "admin":
+        return "1", ()
+    # Original seed fixtures created outside HTTP intake are attached by the
+    # first civil desk. No client can create a person without an intake log.
+    return (
+        """(
+     EXISTS(SELECT 1 FROM cases c JOIN assignments a ON a.cid=c.id
+            WHERE c.person=p.id AND a.org=?)
+     OR EXISTS(SELECT 1 FROM activity i WHERE i.action='person' AND i.body=CAST(p.id AS TEXT) AND i.org=?)
+     OR (? AND NOT EXISTS(SELECT 1 FROM activity i WHERE i.action='person' AND i.body=CAST(p.id AS TEXT))
+        AND NOT EXISTS(SELECT 1 FROM cases c WHERE c.person=p.id))
+    )""",
+        (u["org"], u["org"], u["role"] == "civil"),
+    )
+
+
 def create(db, u, data: NewCase):
     need(u["role"] in CREATE)
     need(u["role"] == "admin" or data.owner == u["org"])
     need(institution(db, data.owner)["role"] in CREATE, "institution", 422)
-    need(one(db, "SELECT id FROM people WHERE id=?", data.person), "missing", 404)
+    where, params = directory(u)
+    need(
+        one(
+            db,
+            "SELECT p.id FROM people p WHERE p.id=? AND " + where,
+            data.person,
+            *params,
+        ),
+        "missing",
+        404,
+    )
     cid = db.execute(
         "INSERT INTO cases(person,title,priority,owner,updated) VALUES(?,?,?,?,?)",
         (data.person, data.title, data.priority, data.owner, now()),
@@ -440,9 +489,30 @@ def change(db, u, cid, d: Change):
         409,
     )
     state = c["state"]
-    if a in {"assign", "share", "unshare", "priority", "archive", "reopen", "resolve"}:
+    if a in {
+        "officer",
+        "assign",
+        "share",
+        "unshare",
+        "priority",
+        "archive",
+        "reopen",
+        "resolve",
+    }:
         need(manager)
-        if a == "unshare":
+        if a == "officer":
+            need(
+                one(
+                    db,
+                    "SELECT id FROM users WHERE id=? AND org=? AND enabled=1",
+                    d.target,
+                    c["owner"],
+                ),
+                "invalid",
+                422,
+            )
+            db.execute("INSERT OR REPLACE INTO owners VALUES(?,?)", (cid, d.target))
+        elif a == "unshare":
             need(
                 one(db, "SELECT id FROM orgs WHERE id=? AND role='verifier'", d.org),
                 "institution",
@@ -459,7 +529,7 @@ def change(db, u, cid, d: Change):
                 "DELETE FROM alerts WHERE cid=? AND user IN (SELECT id FROM users WHERE org=?)",
                 (cid, d.org),
             )
-        elif a in {"assign", "share"}:
+        elif a in {"officer", "assign", "share"}:
             if a == "assign":
                 institution(db, d.org)
             else:
@@ -524,10 +594,15 @@ def change(db, u, cid, d: Change):
         "UPDATE cases SET revision=revision+1,state=?,updated=? WHERE id=?",
         (state, now(), cid),
     )
-    event = log(db, u, cid, a, d.body, a == "note")
+    event = log(db, u, cid, a, d.body, a in {"note", "officer"})
     if d.sha256:
         db.execute("INSERT INTO documents VALUES(?,?)", (event, d.sha256))
-    if a != "note":
+    if a == "officer":
+        db.execute(
+            "INSERT INTO alerts(cid,user,action,stamp) VALUES(?,?,'officer',?)",
+            (cid, d.target, now()),
+        )
+    if a not in {"note", "officer"}:
         notify(db, cid, a)
 
 
@@ -560,4 +635,4 @@ def verify(db, u, eid, record):
         (eid, u["id"], int(proof["ok"]), now()),
     )
     log(db, u, row["cid"], "matched" if proof["ok"] else "failed", f"#{eid}")
-    return dict(mode=store.MODE, **proof)
+    return dict(mode=store.MODE, checkedAt=now(), **proof)

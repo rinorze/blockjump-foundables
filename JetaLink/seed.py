@@ -51,7 +51,7 @@ def setup():
                 c, m.Member(handle=handle, password=secret, org=org, person=person)
             )
             accounts.append(f"{handle:<12} {secret:<22} {name}")
-        if db.ENV == "local":
+        if db.ENV in ("local", "review"):
             Path(".local").mkdir(exist_ok=True)
             p = Path(".local") / (Path(db.PATH).stem + "-accounts.txt")
             with p.open("x", encoding="utf8") as f:
@@ -61,6 +61,10 @@ def setup():
                     + "\n"
                 )
             print("Local account file:", p)
+            if db.ENV == "review":
+                c.execute(
+                    "UPDATE users SET enabled=0 WHERE org IN (SELECT id FROM orgs WHERE role='admin')"
+                )
 
 
 def scenarios():

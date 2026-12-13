@@ -1,6 +1,11 @@
 """JetaLink Reconcile. Run from this directory with one Uvicorn worker."""
 
 import json
+import os
+import time
+import secrets
+import re
+from fastapi import HTTPException
 import sqlite3
 from uuid import UUID
 from fastapi import FastAPI, Request, Response, Header, Depends
@@ -13,18 +18,37 @@ from core.db import one, many, need, connect
 import registry_client as reg
 
 store.migrate()
+review = store.ENV == "review"
+origin = os.getenv("JL_PUBLIC_HOST", "")
+if review and not re.fullmatch(r"[a-z0-9-]+\.trycloudflare\.com", origin):
+    raise RuntimeError("Review requires the exact tunnel hostname")
 app = FastAPI(
+    openapi_url=None if review or store.ENV == "pilot" else "/openapi.json",
     title="JetaLink Reconcile",
-    version="2.0",
+    version="3.0",
     docs_url=None if store.ENV == "pilot" else "/docs",
 )
 app.add_middleware(
-    TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"]
+    TrustedHostMiddleware,
+    allowed_hosts=[origin] if review else ["localhost", "127.0.0.1", "testserver"],
 )
 
 
 @app.middleware("http")
 async def policy(request: Request, call_next):
+    if review:
+        if request.headers.get("x-forwarded-proto") != "https" or (
+            request.method == "POST"
+            and request.headers.get("origin") != "https://" + origin
+        ):
+            return JSONResponse({"detail": "forbidden"}, 403)
+        if request.url.path.startswith("/api/"):
+            try:
+                auth.limit("total", "all", 480)
+                if request.method == "POST":
+                    auth.limit("writes", "all", 100)
+            except HTTPException:
+                return JSONResponse({"detail": "slow"}, 429)
     if request.method == "POST":
         if (
             request.headers.get("x-jetalink") != "1"
@@ -44,6 +68,9 @@ async def policy(request: Request, call_next):
             "Referrer-Policy": "no-referrer",
         }
     )
+    if review:
+        result.headers["Strict-Transport-Security"] = "max-age=3600"
+        result.headers["X-Robots-Tag"] = "noindex, nofollow"
     return result
 
 
@@ -61,6 +88,10 @@ def duplicate(request, exc):
 def mutation(request: Request, idempotency_key: UUID = Header()):
     with connect(True) as db:
         u = auth.current(db, request)
+        if review:
+            need(u["role"] != "admin")
+            auth.limit("actor", u["id"], 30)
+            need(one(db, "SELECT count(*) n FROM requests")["n"] < 2000, "slow", 429)
         db.execute("INSERT INTO requests VALUES(?,?)", (u["id"], str(idempotency_key)))
         yield db, u
 
@@ -87,7 +118,18 @@ def registry(request: Request):
 @app.post("/api/login")
 def login(request: Request, response: Response, data: m.Credentials):
     with connect(True) as db:
-        u = auth.login(db, request, response, data.handle, data.password)
+        try:
+            u = auth.login(db, request, response, data.handle, data.password)
+            need(not review or u["role"] != "admin", "credentials", 401)
+        except HTTPException as error:
+            if error.status_code == 401:
+                db.rollback()
+                db.execute(
+                    "INSERT INTO security_log(stamp,event) VALUES(?,'denied')",
+                    (store.now(),),
+                )
+                db.commit()
+            raise
         svc.log(db, u, None, "signin")
         return u
 
@@ -95,6 +137,10 @@ def login(request: Request, response: Response, data: m.Credentials):
 @app.post("/api/logout")
 def logout(request: Request, response: Response):
     with connect(True) as db:
+        try:
+            svc.log(db, auth.current(db, request), None, "logout")
+        except HTTPException:
+            pass
         auth.logout(db, request, response)
         return {"ok": True}
 
@@ -117,8 +163,13 @@ def work(request: Request):
             e["record"] = json.loads(e["record"])
             e["commitment"] = reg.digest(e["record"])
         admin = u["role"] == "admin"
+        scope, values = svc.directory(u)
         people = (
-            many(db, "SELECT * FROM people ORDER BY name")
+            many(
+                db,
+                "SELECT p.* FROM people p WHERE " + scope + " ORDER BY p.name",
+                *values,
+            )
             if u["role"] in svc.CREATE
             else []
         )
@@ -132,7 +183,33 @@ def work(request: Request):
                 u["person"],
             )
         )
+        owners = many(
+            db,
+            """SELECT o.cid,u.id,u.handle,u.enabled FROM owners o JOIN users u ON u.id=o.uid
+                  WHERE o.cid IN ("""
+            + ids
+            + ") AND (? OR u.org=?)",
+            *params,
+            admin,
+            u["org"],
+        )
         return dict(
+            agents=many(
+                db,
+                "SELECT id,handle,org FROM users WHERE enabled=1 AND (? OR org=?)",
+                admin,
+                u["org"],
+            )
+            if u["role"] in svc.CREATE
+            else [],
+            owners=owners,
+            security=many(
+                db,
+                """SELECT stamp,action,actor,body FROM activity WHERE cid IS NULL
+                UNION ALL SELECT stamp,event,uid,'' FROM security_log ORDER BY stamp DESC LIMIT 300""",
+            )
+            if admin
+            else [],
             user=u,
             mode=store.MODE,
             environment=store.ENV,
@@ -140,7 +217,11 @@ def work(request: Request):
             entries=entries,
             people=people,
             orgs=orgs,
-            users=many(db, auth.MEMBER + " ORDER BY u.handle") if admin else [],
+            users=many(db, auth.MEMBER + " ORDER BY u.handle")
+            if admin
+            else many(db, auth.MEMBER + " WHERE u.org=? ORDER BY u.handle", u["org"])
+            if u["manager"]
+            else [],
             assignments=many(
                 db, "SELECT * FROM assignments WHERE cid IN (" + ids + ")", *params
             ),
@@ -161,7 +242,8 @@ def work(request: Request):
             ),
             alerts=many(
                 db,
-                "SELECT * FROM alerts WHERE user=? ORDER BY id DESC LIMIT 100",
+                """SELECT a.*,d.review FROM alerts a LEFT JOIN deliveries d ON d.alert=a.id
+                WHERE a.user=? ORDER BY a.id DESC""",
                 u["id"],
             ),
             checks=many(
@@ -217,7 +299,22 @@ def user(data: m.Member, ctx=Depends(mutation)):
 @app.post("/api/access")
 def access(data: m.Access, ctx=Depends(mutation)):
     db, u = ctx
-    need(u["role"] == "admin" and u["id"] != data.user)
+    need(u["id"] != data.user)
+    need(
+        u["role"] == "admin"
+        or (
+            u["manager"]
+            and one(
+                db,
+                auth.MEMBER
+                + " WHERE u.id=? AND u.org=? AND NOT EXISTS(SELECT 1 FROM managers WHERE uid=u.id)",
+                data.user,
+                u["org"],
+            )
+        )
+    )
+    if not data.enabled:
+        db.execute("DELETE FROM invitations WHERE inviter=?", (data.user,))
     need(
         db.execute(
             "UPDATE users SET enabled=? WHERE id=?", (data.enabled, data.user)
@@ -226,8 +323,63 @@ def access(data: m.Access, ctx=Depends(mutation)):
         404,
     )
     db.execute("DELETE FROM sessions WHERE user=?", (data.user,))
+    if data.enabled:
+        svc.backfill(db, data.user)
     svc.log(db, u, None, "enable" if data.enabled else "disable", str(data.user))
     return {"ok": True}
+
+
+@app.post("/api/invite")
+def invite(data: m.Invite, ctx=Depends(mutation)):
+    db, u = ctx
+    need(
+        u["role"] == "admin"
+        or (u["manager"] and u["org"] == data.org and not data.manager)
+    )
+    need(
+        one(
+            db,
+            "SELECT id FROM orgs WHERE id=? AND role NOT IN ('admin','citizen')",
+            data.org,
+        ),
+        "institution",
+        422,
+    )
+    token = secrets.token_urlsafe(34)
+    db.execute("DELETE FROM invitations WHERE expires<=?", (time.time(),))
+    db.execute(
+        "INSERT INTO invitations VALUES(?,?,?,?,?)",
+        (
+            auth.token_hash(token),
+            data.org,
+            u["id"],
+            int(time.time()) + 1800,
+            data.manager,
+        ),
+    )
+    svc.log(db, u, None, "invite", str(data.org))
+    return {"token": token}
+
+
+@app.post("/api/accept")
+def accept(data: m.Accept, request: Request):
+    auth.limit("join", request.client.host, 12)
+    with connect(True) as db:
+        invitation = one(
+            db,
+            "DELETE FROM invitations WHERE hash=? AND expires>? RETURNING *",
+            auth.token_hash(data.token),
+            time.time(),
+        )
+        need(invitation, "expiredInvite", 403)
+        uid = svc.member(
+            db,
+            m.Member(org=invitation["org"], handle=data.handle, password=data.password),
+        )
+        if invitation["manager"]:
+            db.execute("INSERT INTO managers VALUES(?)", (uid,))
+        svc.log(db, one(db, auth.MEMBER + " WHERE u.id=?", uid), None, "accept")
+        return {"ok": True}
 
 
 @app.post("/api/cases")
@@ -238,6 +390,19 @@ def create(data: m.NewCase, ctx=Depends(mutation)):
 @app.post("/api/cases/{cid}")
 def change(cid: int, data: m.Change, ctx=Depends(mutation)):
     svc.change(*ctx, cid, data)
+    return {"ok": True}
+
+
+@app.post("/api/seen/{aid}")
+def read_alert(aid: int, ctx=Depends(mutation)):
+    db, u = ctx
+    need(
+        db.execute(
+            "UPDATE alerts SET seen=1 WHERE user=? AND id=?", (u["id"], aid)
+        ).rowcount,
+        "missing",
+        404,
+    )
     return {"ok": True}
 
 
@@ -259,18 +424,20 @@ def public(data: m.PublicCheck, request: Request):
     auth.limit("public", request.client.host, 24)
     need(store.MODE == "live", "simulation", 409)
     need(reg.ADDRESS.fullmatch(data.tar), "invalid", 422)
-    return svc.registry(
+    proof = svc.registry(
         reg.verify_payload,
         data.tar,
         data.version,
         {"format": "JetaLink/1", "commitment": data.commitment},
     )
+    proof.pop("receipt", None)
+    return {**proof, "checkedAt": store.now()}
 
 
 @app.get("/api/example")
 def example():
     # Explicitly opted-in, blinded synthetic pair only. Never expose pilot activity.
-    if store.ENV != "local" or store.MODE != "live":
+    if store.ENV not in ("local", "review") or store.MODE != "live":
         return []
     with connect() as db:
         return [
