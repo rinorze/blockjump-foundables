@@ -12,6 +12,8 @@ from fastapi import FastAPI, Request, Response, Header, Depends
 from pathlib import Path
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import http_exception_handler
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from core import auth, models as m, service as svc, db as store
@@ -79,6 +81,23 @@ async def policy(request: Request, call_next):
 def invalid(request, exc):
     # FastAPI's default validation response includes the submitted input.
     return JSONResponse({"detail": "invalid"}, 422)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def not_found(request, exc):
+    # A mistyped page address gets the app shell, which shows a translated
+    # "page not found" view. The status stays 404. API and asset paths keep JSON.
+    path = request.url.path
+    if (
+        exc.status_code == 404
+        and request.method in ("GET", "HEAD")
+        and not path.startswith("/api/")
+        and "." not in path.rsplit("/", 1)[-1]
+        and "text/html" in request.headers.get("accept", "")
+        and Path("dist/index.html").is_file()
+    ):
+        return FileResponse("dist/index.html", status_code=404)
+    return await http_exception_handler(request, exc)
 
 
 @app.exception_handler(sqlite3.IntegrityError)

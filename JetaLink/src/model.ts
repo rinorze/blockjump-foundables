@@ -147,16 +147,23 @@ export const status = (e: Entry, all: Entry[]) =>
 
 export const code = (id: number, prefix = "JL") =>
   prefix + "-" + String(id).padStart(4, "0");
-const LOCALES: Record<string, string> = {
-  en: "en-GB",
-  sq: "sq-AL",
-  sr: "sr-Latn-RS",
+// Month names are spelled out here because some browsers ship without
+// Albanian locale data and would otherwise fall back to US English dates.
+const MONTHS: Record<string, string[]> = {
+  en: "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" "),
+  sq: "jan shk mar pri maj qer korr gush sht tet nën dhj".split(" "),
+  sr: "jan feb mar apr maj jun jul avg sep okt nov dec".split(" "),
 };
-export const date = (s: string) =>
-  new Date(s).toLocaleDateString(
-    LOCALES[document.documentElement.lang.slice(0, 2)] || "en-GB",
-    { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" },
-  );
+export const date = (s: string) => {
+  const d = new Date(s),
+    lang = document.documentElement.lang.slice(0, 2),
+    day = String(d.getUTCDate()).padStart(2, "0"),
+    month = (MONTHS[lang] || MONTHS.en)[d.getUTCMonth()],
+    year = d.getUTCFullYear();
+  return lang === "sr"
+    ? `${day}. ${month} ${year}.`
+    : `${day} ${month} ${year}`;
+};
 export const time = (s: string) =>
   date(s) + " · " + new Date(s).toISOString().slice(11, 16) + " UTC";
 export function download(data: unknown, name: string) {
@@ -231,6 +238,7 @@ export const words: Record<string, [string, string]> = {
   developers: ["Developers", "Zhvilluesit"],
   privacy: ["Privacy", "Privatësia"],
   terms: ["Terms", "Kushtet"],
+  notfound: ["Page not found", "Faqja nuk u gjet"],
   about: ["About Foundables", "Rreth Foundables"],
   contact: ["Contact", "Kontakt"],
   settings: ["Account", "Llogaria"],

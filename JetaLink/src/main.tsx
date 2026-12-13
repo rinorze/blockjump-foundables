@@ -587,8 +587,45 @@ function App() {
   );
 }
 
+// Shown only if a page throws. It avoids the app context, which may be the cause.
+function Crash() {
+  const lang =
+    localStorage.lang === "en" || localStorage.lang === "sr"
+      ? localStorage.lang
+      : "sq";
+  const [title, body, home] = {
+    en: [
+      "Something went wrong",
+      "This page could not be displayed. Your data has not changed.",
+      "Back to the start page",
+    ],
+    sq: [
+      "Diçka shkoi keq",
+      "Kjo faqe nuk mund të shfaqej. Të dhënat tuaja nuk ndryshuan.",
+      "Kthehu në faqen kryesore",
+    ],
+    sr: [
+      "Nešto nije u redu",
+      "Ova stranica nije mogla da se prikaže. Vaši podaci nisu promenjeni.",
+      "Nazad na početnu stranicu",
+    ],
+  }[lang as "en" | "sq" | "sr"];
+  return (
+    <main className="library" role="alert" style={{ padding: "48px 24px" }}>
+      <div className="eyebrow">JetaLink</div>
+      <h1>{title}</h1>
+      <p>{body}</p>
+      <p>
+        <a href="/">{home}</a>
+      </p>
+    </main>
+  );
+}
+
 upgradeBookmark();
-const router = createBrowserRouter([{ Component: App, children: pages }]);
+const router = createBrowserRouter([
+  { Component: App, children: pages, ErrorBoundary: Crash },
+]);
 createRoot(document.getElementById("root")!).render(
   <RouterProvider router={router} />,
 );

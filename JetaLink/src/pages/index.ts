@@ -39,6 +39,7 @@ import Audit from "./admin/Audit";
 import Administration from "./admin/Administration";
 import Documents from "./portal/Documents";
 import Portal from "./portal/Portal";
+import NotFound from "./public/NotFound";
 
 export const pages: RouteObject[] = [
   { path: paths.home, Component: Home, handle: { page: "home", pub: true } },
@@ -213,4 +214,6 @@ export const pages: RouteObject[] = [
     Component: Portal,
     handle: { page: "portal", pub: false },
   },
+  // Any other address shows a translated page instead of the router's developer screen.
+  { path: "*", Component: NotFound, handle: { page: "notfound", pub: true } },
 ];

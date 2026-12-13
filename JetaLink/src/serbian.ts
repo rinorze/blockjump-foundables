@@ -1,6 +1,9 @@
 // Serbian (Latin) translations keyed by the exact English source string.
 // Missing keys fall back to English, so partial coverage never breaks a page.
 export const sr: Record<string, string> = {
+  "Page not found": "Stranica nije pronađena",
+  "This address does not match a JetaLink page. Check the link, or continue from one of the pages below.":
+    "Ova adresa ne odgovara nijednoj stranici JetaLinka. Proverite vezu ili nastavite sa jedne od stranica ispod.",
   "(disabled)": "(isključeno)",
   "A certificate changed.": "Sertifikat je izmenjen.",
   "A change creates a review for each decision that still relies on the old version.":

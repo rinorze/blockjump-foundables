@@ -26,4 +26,14 @@ def test_react_routes(tmp_path, monkeypatch):
         assert client.head(path).status_code == 200
     for path in ["/api/unknown", "/missing.js", "/dashboard/cases/wrong", "/unknown"]:
         assert client.get(path).status_code == 404, path
+    # A browser opening a mistyped page gets the app shell, still with 404.
+    html = {"accept": "text/html"}
+    for path in ["/unknown", "/dashboard/case/6"]:
+        response = client.get(path, headers=html)
+        assert response.status_code == 404, path
+        assert response.text == "<main>React</main>"
+    for path in ["/api/unknown", "/missing.js"]:
+        response = client.get(path, headers=html)
+        assert response.status_code == 404, path
+        assert response.json() == {"detail": "Not Found"}
     assert client.get("/api/work").status_code == 401
