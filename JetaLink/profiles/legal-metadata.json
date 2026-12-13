@@ -1,0 +1,252 @@
+{
+  "note": "Draft legal metadata for JetaLink credential profiles. Fictional prototype, no official status. Not legal advice. Every value requires review by qualified Kosovo counsel. Row IDs refer to docs/Legal-register.md. Data classifications mirror the public flags in credential-types.json (version 1); candidate flags are marked.",
+  "generated": "2026-12-13",
+  "legal_review_status": "Requires review by qualified Kosovo counsel",
+  "types": {
+    "higher_education_diploma": {
+      "data_classification": {
+        "programme": {
+          "data_classification": "personal_data_private"
+        },
+        "level": {
+          "data_classification": "personal_data_public_candidate",
+          "note": "Currently public in credential-types.json; public flag not approved by counsel"
+        },
+        "awarded": {
+          "data_classification": "personal_data_private"
+        },
+        "ects": {
+          "data_classification": "personal_data_private"
+        },
+        "grade": {
+          "data_classification": "personal_data_private_evaluative"
+        }
+      },
+      "candidate_lawful_basis": {
+        "label": "candidate, requires counsel",
+        "issuance": [
+          "Art. 5(1.5) 06/L-082 public task or official authority of issuer",
+          "Art. 5(1.3) if a law requires"
+        ],
+        "holder_disclosure": [
+          "Art. 5(1.1) holder consent (candidate)"
+        ],
+        "receiving_institution": [
+          "Own basis: Art. 5(1.3) or 5(1.5)"
+        ],
+        "status": "candidate, requires counsel"
+      },
+      "purpose": "Let a graduate prove the existence, issuer and current status of a diploma and share chosen fields with one receiving institution (for example for employment or further study).",
+      "public_verification_allowed": "pending legal review",
+      "retention": {
+        "value": "pending legal review",
+        "legal_refs": [
+          "LR-09",
+          "LR-17"
+        ]
+      },
+      "special_category": false,
+      "legal_refs": [
+        "LR-01",
+        "LR-02",
+        "LR-06",
+        "LR-09",
+        "LR-10",
+        "LR-11",
+        "LR-17",
+        "LR-18"
+      ]
+    },
+    "vocational_certificate": {
+      "data_classification": {
+        "qualification": {
+          "data_classification": "personal_data_private"
+        },
+        "nqf_level": {
+          "data_classification": "personal_data_public_candidate",
+          "note": "Currently public in credential-types.json; not approved by counsel"
+        },
+        "hours": {
+          "data_classification": "personal_data_private"
+        },
+        "completed": {
+          "data_classification": "personal_data_private"
+        }
+      },
+      "candidate_lawful_basis": {
+        "label": "candidate, requires counsel",
+        "issuance": [
+          "Art. 5(1.5) 06/L-082 public task of the accredited institution (candidate)"
+        ],
+        "holder_disclosure": [
+          "Art. 5(1.1) holder consent (candidate)"
+        ],
+        "receiving_institution": [
+          "Own basis: Art. 5(1.3) or 5(1.5)"
+        ],
+        "status": "candidate, requires counsel"
+      },
+      "purpose": "Let a certificate holder prove a vocational qualification and share chosen fields with one receiving institution.",
+      "public_verification_allowed": "pending legal review",
+      "retention": {
+        "value": "pending legal review",
+        "legal_refs": [
+          "LR-13",
+          "LR-17"
+        ]
+      },
+      "special_category": false,
+      "legal_refs": [
+        "LR-01",
+        "LR-02",
+        "LR-06",
+        "LR-13",
+        "LR-17",
+        "LR-18"
+      ]
+    },
+    "health_professional_licence": {
+      "data_classification": {
+        "profession": {
+          "data_classification": "personal_data_public_candidate",
+          "note": "Currently public; chamber registers are public documents under Law 04/L-150 Art. 14, which counsel must assess"
+        },
+        "scope": {
+          "data_classification": "personal_data_private",
+          "note": "May hint at a health domain; not itself health data of the holder"
+        },
+        "register_no": {
+          "data_classification": "personal_data_identifier_private"
+        }
+      },
+      "candidate_lawful_basis": {
+        "label": "candidate, requires counsel",
+        "issuance": [
+          "Art. 5(1.5) public competence of the chamber (Law 04/L-150 Art. 9)"
+        ],
+        "holder_disclosure": [
+          "Art. 5(1.1) holder consent (candidate)"
+        ],
+        "public_status_check": [
+          "Art. 5(1.5) where the register is public by law (candidate)"
+        ],
+        "status": "candidate, requires counsel"
+      },
+      "purpose": "Let a licensed health professional prove licence status and share chosen fields with one receiving institution (for example an employer).",
+      "public_verification_allowed": "pending legal review",
+      "retention": {
+        "value": "pending legal review",
+        "legal_refs": [
+          "LR-16",
+          "LR-17"
+        ]
+      },
+      "special_category": false,
+      "special_category_note": "Not a special category on its face. Counsel to confirm for the scope field.",
+      "legal_refs": [
+        "LR-01",
+        "LR-02",
+        "LR-06",
+        "LR-14",
+        "LR-16",
+        "LR-17",
+        "LR-18"
+      ]
+    },
+    "civil_status_extract": {
+      "data_classification": {
+        "event": {
+          "data_classification": "personal_data_public_candidate",
+          "note": "Currently public; reveals birth, marriage or death. Proposed default: private pending counsel"
+        },
+        "event_date": {
+          "data_classification": "personal_data_private"
+        },
+        "municipality": {
+          "data_classification": "personal_data_private"
+        }
+      },
+      "candidate_lawful_basis": {
+        "label": "candidate, requires counsel",
+        "issuance": [
+          "Art. 5(1.5) official authority of the civil-status service; Law 04/L-003 Arts. 4-5"
+        ],
+        "holder_disclosure": [
+          "Art. 5(1.1) holder consent (candidate)"
+        ],
+        "receiving_institution": [
+          "Own basis; Law 04/L-003 Art. 4 limits who may receive civil-status data"
+        ],
+        "status": "candidate, requires counsel"
+      },
+      "purpose": "Let a person prove a civil-status event and share chosen fields with one receiving institution. JetaLink is not a civil-status register.",
+      "public_verification_allowed": "pending legal review",
+      "retention": {
+        "value": "pending legal review",
+        "legal_refs": [
+          "LR-07",
+          "LR-08",
+          "LR-17"
+        ]
+      },
+      "special_category": false,
+      "special_category_note": "Not listed in Art. 8(1) of Law 06/L-082, but protected as personal data by Law 04/L-003 Art. 4. Marriage may reveal sexual orientation in some cases: counsel to assess.",
+      "legal_refs": [
+        "LR-01",
+        "LR-02",
+        "LR-06",
+        "LR-07",
+        "LR-08",
+        "LR-17",
+        "LR-18"
+      ]
+    },
+    "medical_fitness_certificate": {
+      "data_classification": {
+        "purpose": {
+          "data_classification": "personal_data_public_candidate",
+          "note": "Currently public; may allow health-related inference. Proposed default: private pending counsel"
+        },
+        "fit": {
+          "data_classification": "special_category_health_private",
+          "note": "Data concerning health, Art. 8(1) Law 06/L-082. Never public."
+        }
+      },
+      "candidate_lawful_basis": {
+        "label": "candidate, requires counsel",
+        "issuance": [
+          "Art. 8(2.8) health purposes on the basis of legislation (candidate)",
+          "Art. 8(2.1) explicit consent (candidate)"
+        ],
+        "holder_disclosure": [
+          "Art. 8(2.1) explicit consent (candidate)"
+        ],
+        "receiving_institution": [
+          "Own basis plus Art. 8(2) condition; Not confirmed"
+        ],
+        "status": "candidate, requires counsel"
+      },
+      "purpose": "Let a person prove that a fitness certificate was issued and is valid, and share chosen fields with one receiving institution for the stated purpose.",
+      "public_verification_allowed": "pending legal review",
+      "retention": {
+        "value": "pending legal review",
+        "legal_refs": [
+          "LR-14",
+          "LR-15",
+          "LR-17"
+        ]
+      },
+      "special_category": true,
+      "special_category_note": "fit is data concerning health. Purpose may allow inference. A DPIA (Art. 35(3.2) if large scale) and possible prior consultation (Art. 36) are to be assessed.",
+      "legal_refs": [
+        "LR-01",
+        "LR-02",
+        "LR-06",
+        "LR-14",
+        "LR-15",
+        "LR-17",
+        "LR-18"
+      ]
+    }
+  }
+}

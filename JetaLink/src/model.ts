@@ -246,6 +246,7 @@ export const words: Record<string, [string, string]> = {
   issued: ["Credential", "Kredenciali"],
   authority: ["Authority", "Autoriteti"],
   wallet: ["My credentials", "Kredencialet e mia"],
+  security: ["Security", "Siguria"],
   about: ["About Foundables", "Rreth Foundables"],
   contact: ["Contact", "Kontakt"],
   settings: ["Account", "Llogaria"],

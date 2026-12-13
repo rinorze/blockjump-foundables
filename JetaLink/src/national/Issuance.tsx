@@ -16,6 +16,7 @@ import {
   CType,
   Field,
   Layers,
+  Notifications,
   Role,
   Verification,
   roleName,
@@ -289,6 +290,12 @@ export default function Issuance() {
         ))}
       </div>
       {tab === "list" && <Listing rows={list.data} catalog={catalog.data} />}
+      {tab === "list" && (
+        <section className="nl-card">
+          <h2>{t("Notifications", "Njoftime")}</h2>
+          <Notifications />
+        </section>
+      )}
       {tab === "issue" && inst && (
         <IssueForm
           institution={inst.institution}
@@ -558,7 +565,6 @@ function Receive({
   const [token, setToken] = useState("");
   const [inst, choose] = useState(staff[0]?.institution);
   const [reference, setReference] = useState("");
-  const [purpose, setPurpose] = useState("");
   function parse() {
     try {
       const url = new URL(link.trim());
@@ -626,7 +632,7 @@ function Receive({
                       institution: inst,
                       share_token: token,
                       reference,
-                      purpose,
+                      purpose: "as agreed by the holder",
                     }),
                   t(
                     "Recorded. If the issuer changes this credential, you will get a review.",
@@ -664,16 +670,7 @@ function Receive({
                   maxLength={160}
                 />
               </label>
-              <label>
-                {t("Purpose", "Qëllimi")}
-                <input
-                  value={purpose}
-                  onChange={(e) => setPurpose(e.target.value)}
-                  required
-                  minLength={2}
-                  maxLength={160}
-                />
-              </label>
+
               {error && <p className="nl-errortext">{error}</p>}
               {done && <p className="nl-donetext">{done}</p>}
               <button className="primary" disabled={busy || !!done}>

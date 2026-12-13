@@ -19,6 +19,7 @@ import {
   Names,
   Value,
   state,
+  Notifications,
   useAct,
   useLabel,
   useV1,
@@ -49,9 +50,12 @@ type Item = {
   access: { version: number; level: string; outcome: string; stamp: string }[];
 };
 
+type Inst = { id: number; name: string; kind: string; status: string };
+
 export default function Wallet() {
   const { t } = useApp();
   const wallet = useV1<Item[]>("wallet");
+  const institutions = useV1<Inst[]>("institutions");
   return (
     <div className="nl-page">
       <div className="nl-pagehead">
@@ -76,16 +80,34 @@ export default function Wallet() {
           )}
         </p>
       )}
+      <section className="nl-card">
+        <h2>{t("Notifications", "Njoftime")}</h2>
+        <Notifications />
+      </section>
+      <PrivacyRequests />
       <div className="nl-wallet">
         {wallet.data?.map((c) => (
-          <Card key={c.id} c={c} reload={wallet.reload} />
+          <Card
+            key={c.id}
+            c={c}
+            reload={wallet.reload}
+            institutions={institutions.data || []}
+          />
         ))}
       </div>
     </div>
   );
 }
 
-function Card({ c, reload }: { c: Item; reload: () => void }) {
+function Card({
+  c,
+  reload,
+  institutions,
+}: {
+  c: Item;
+  reload: () => void;
+  institutions: Inst[];
+}) {
   const { t } = useApp();
   const label = useLabel();
   const [panel, setPanel] = useState<string>();
@@ -93,6 +115,17 @@ function Card({ c, reload }: { c: Item; reload: () => void }) {
   const [fields, setFields] = useState<string[]>([]);
   const [purpose, setPurpose] = useState("");
   const [recipient, setRecipient] = useState("");
+  const receivers = institutions.filter(
+    (i) =>
+      i.status === "active" &&
+      i.name !== c.issuer &&
+      ![
+        "platform",
+        "education_authority",
+        "health_authority",
+        "civil_registration_authority",
+      ].includes(i.kind),
+  );
   const [days, setDays] = useState(7);
   const [link, setLink] = useState("");
   const [kindReq, setKindReq] = useState("correction");
@@ -204,7 +237,12 @@ function Card({ c, reload }: { c: Item; reload: () => void }) {
                 act(async () => {
                   const r = await api<{ token: string }>(
                     "v1/wallet/" + c.id + "/shares",
-                    { fields, purpose, recipient, days },
+                    {
+                      fields,
+                      purpose,
+                      recipient_institution: Number(recipient),
+                      days,
+                    },
                   );
                   setLink(
                     location.origin +
@@ -242,14 +280,25 @@ function Card({ c, reload }: { c: Item; reload: () => void }) {
               </fieldset>
               <div className="nl-formgrid">
                 <label>
-                  {t("Recipient", "Marrësi")}
-                  <input
+                  {t("Receiving institution", "Institucioni pranues")}
+                  <select
                     required
-                    minLength={2}
-                    maxLength={160}
                     value={recipient}
                     onChange={(e) => setRecipient(e.target.value)}
-                  />
+                  >
+                    <option value="">{t("Choose…", "Zgjidh…")}</option>
+                    {receivers.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                      </option>
+                    ))}
+                  </select>
+                  <small>
+                    {t(
+                      "Only this institution's verifiers can open the link.",
+                      "Vetëm verifikuesit e këtij institucioni mund ta hapin lidhjen.",
+                    )}
+                  </small>
                 </label>
                 <label>
                   {t("Purpose", "Qëllimi")}
@@ -419,5 +468,107 @@ function Card({ c, reload }: { c: Item; reload: () => void }) {
         </form>
       )}
     </article>
+  );
+}
+
+type Req = {
+  id: number;
+  kind: string;
+  body: string;
+  state: string;
+  decision: string | null;
+  created: string;
+};
+
+function PrivacyRequests() {
+  const { t } = useApp();
+  const list = useV1<Req[]>("data-requests");
+  const { act, busy, error } = useAct();
+  const [open, setOpen] = useState(false);
+  const [kind, setKind] = useState("access");
+  const [body, setBody] = useState("");
+  const kinds: Record<string, string> = {
+    access: t("See my data", "Shiko të dhënat e mia"),
+    rectification: t("Correct my data", "Korrigjo të dhënat e mia"),
+    erasure: t("Erase my data", "Fshi të dhënat e mia"),
+    restriction: t("Restrict use", "Kufizo përdorimin"),
+    objection: t("Object to use", "Kundërshto përdorimin"),
+  };
+  return (
+    <section className="nl-card">
+      <h2>{t("Your data rights", "Të drejtat e tua mbi të dhënat")}</h2>
+      <p className="nl-hint">
+        {t(
+          "The institution that issued a credential decides your request under its own legal duties, for example archive rules. Every decision is recorded with a reason.",
+          "Institucioni që lëshoi kredencialin vendos për kërkesën tuaj sipas detyrimeve të veta ligjore, p.sh. rregullat e arkivit. Çdo vendim regjistrohet me arsye.",
+        )}
+      </p>
+      {list.data?.length ? (
+        <ul className="nl-plain">
+          {list.data.map((r) => (
+            <li key={r.id}>
+              <span>
+                <b>{kinds[r.kind]}</b> ·{" "}
+                {state(
+                  t,
+                  r.state === "received"
+                    ? "pending"
+                    : r.state === "in_review"
+                      ? "pending_approval"
+                      : r.state === "fulfilled"
+                        ? "verified"
+                        : "failed",
+                )}
+                {r.decision && <small>{r.decision}</small>}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {open ? (
+        <form
+          className="nl-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            act(() => api("v1/data-requests", { kind, body })).then((ok) => {
+              if (ok) {
+                setOpen(false);
+                setBody("");
+                list.reload();
+              }
+            });
+          }}
+        >
+          <label>
+            {t("Request", "Kërkesa")}
+            <select value={kind} onChange={(e) => setKind(e.target.value)}>
+              {Object.entries(kinds).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {t("Describe it", "Përshkruajeni")}
+            <textarea
+              required
+              minLength={8}
+              maxLength={1500}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+            />
+          </label>
+          {error && <p className="nl-errortext">{error}</p>}
+          <button className="primary" disabled={busy}>
+            {t("Send request", "Dërgo kërkesën")}
+          </button>
+        </form>
+      ) : (
+        <button className="outline" onClick={() => setOpen(true)}>
+          {t("Make a request", "Bëj një kërkesë")}
+        </button>
+      )}
+    </section>
   );
 }

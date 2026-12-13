@@ -3,13 +3,15 @@
 from pathlib import Path
 import secrets
 from datetime import date, timedelta
-from core import db, service as svc, models as m
+from core import settings, db, service as svc, models as m
 from core.auth import MEMBER
 from core.db import one, connect
 from getpass import getpass
 
 
 def setup():
+    if db.ENV in settings.HARDENED:
+        raise RuntimeError("Seeding is disabled in " + db.ENV + ": use the operator bootstrap procedure")
     db.migrate()
     with connect(True) as c:
         if one(c, "SELECT id FROM users"):
@@ -68,7 +70,7 @@ def setup():
 
 
 def scenarios():
-    if db.ENV == "pilot":
+    if not settings.SEEDING_ALLOWED:
         raise RuntimeError("Local seed disabled")
     with connect(True) as c:
         actors = {u["handle"]: u for u in db.many(c, MEMBER)}

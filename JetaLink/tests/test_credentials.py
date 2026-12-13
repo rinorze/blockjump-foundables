@@ -160,14 +160,14 @@ def test_layers_public_share_and_privacy(world):
         assert "Lule" not in json.dumps(public) and "JL-" not in json.dumps(public["disclosed"])
         old = cr.verify(c, d["public_id"], version=1)
         assert old["checks"]["validity"]["state"] == "superseded"
-        token = cr.share(c, world.user(c, "citizen"), d["id"], dict(fields=["holder_name", "grade"], purpose="Test", recipient="Test"))["token"]
-        shared = cr.verify(c, d["public_id"], share_token=token)
+        token = cr.share(c, world.user(c, "citizen"), d["id"], dict(fields=["holder_name", "grade"], purpose="Test", recipient_institution=world.inst(c, "KODRA")))["token"]
+        shared = cr.verify(c, d["public_id"], share_token=token, viewer=world.user(c, "kodra_hr"))
         assert shared["checks"]["authorization"]["level"] == "holder_share"
         assert shared["disclosed"]["grade"] == "8.6" and "programme" not in shared["disclosed"]
         share_id = one(c, "SELECT id FROM shares ORDER BY id DESC LIMIT 1")["id"]
         cr.unshare(c, world.user(c, "citizen"), d["id"], share_id)
-        refused(403, cr.verify, c, d["public_id"], token)
-        refused(403, cr.verify, c, d["public_id"], "a-token-that-was-never-issued-xx")
+        refused(403, cr.verify, c, d["public_id"], token, world.user(c, "kodra_hr"))
+        refused(403, cr.verify, c, d["public_id"], "a-token-that-was-never-issued-xx", world.user(c, "kodra_hr"))
 
 
 def test_revoked_expired_and_tampered(world):
@@ -178,10 +178,11 @@ def test_revoked_expired_and_tampered(world):
         assert cr.verify(c, fit["public_id"])["checks"]["validity"]["state"] == "expired"
         ext = world.cred(c, "civil_status_extract")
         row = one(c, "SELECT * FROM credential_versions WHERE credential=?", ext["id"])
-        record = json.loads(row["record"])
+        record = cr._record(row)
         record["data"]["municipality"] = "Elsewhere"
-        c.execute("UPDATE credential_versions SET record=? WHERE id=?", (json.dumps(record), row["id"]))
-        assert cr.verify(c, ext["public_id"])["checks"]["integrity"]["state"] == "fail"
+        c.execute("UPDATE credential_versions SET record=? WHERE id=?",
+                  (cr.crypto.seal(json.dumps(record), "credential_versions.record"), row["id"]))
+        assert cr.verify(c, ext["public_id"])["checks"]["integrity"]["state"] == "failed"
 
 
 def test_audit_chain_detects_edits(world):
@@ -212,9 +213,9 @@ def test_cross_institution_and_hierarchy_isolation(world):
 def test_holder_isolation(world):
     with db.connect(True) as c:
         d = world.cred(c, "higher_education_diploma")
-        refused(403, cr.share, c, world.user(c, "arb_registrar"), d["id"], dict(fields=["level"], purpose="x", recipient="y"))
+        refused(403, cr.share, c, world.user(c, "arb_registrar"), d["id"], dict(fields=["level"], purpose="x", recipient_institution=world.inst(c, "KODRA")))
         lic = world.cred(c, "health_professional_licence")  # belongs to another person
-        refused(403, cr.share, c, world.user(c, "citizen"), lic["id"], dict(fields=["profession"], purpose="x", recipient="y"))
+        refused(403, cr.share, c, world.user(c, "citizen"), lic["id"], dict(fields=["profession"], purpose="x", recipient_institution=world.inst(c, "KODRA")))
 
 
 # ---------------------------------------------------------------- reconciliation
@@ -238,19 +239,27 @@ def test_reliance_review_lifecycle(world):
 # ---------------------------------------------------------------- Registry failure
 
 
-def test_registry_unavailable_during_issue_leaves_nothing(world, monkeypatch):
+def test_registry_unavailable_during_issue_confirms_nothing(world, monkeypatch):
+    from core import anchoring
+
     monkeypatch.setattr(db, "MODE", "live")
     monkeypatch.setattr(reg, "RPC", "http://127.0.0.1:9")
     monkeypatch.setattr(reg, "TAR", "http://127.0.0.1:9/api/v1/TAR")
+    with db.connect(True) as c:
+        cid = cr.issue(*issue_args(world, c, "civil", "PRZ-CIV", "civil_status_extract",
+                                   dict(event="marriage", event_date="2020-05-05", municipality="Prizren")))
+        job = one(c, "SELECT * FROM anchor_jobs WHERE credential=?", cid)
+        assert job["state"] == "ready_for_anchor" and json.loads(job["body"])["commitment"] == job["commitment"]
+        assert cr.credential(c, cid)["status"] == "draft" and cr.credential(c, cid)["current"] == 0
+    claimed = anchoring._claim()
+    assert anchoring.process(claimed) == "failed"
     with db.connect() as c:
-        before = one(c, "SELECT count(*) n FROM credentials")["n"]
-    with pytest.raises(HTTPException) as err:
-        with db.connect(True) as c:
-            cr.issue(*issue_args(world, c, "civil", "PRZ-CIV", "civil_status_extract",
-                                 dict(event="marriage", event_date="2020-05-05", municipality="Prizren")))
-    assert err.value.status_code == 503
-    with db.connect() as c:
-        assert one(c, "SELECT count(*) n FROM credentials")["n"] == before
+        job = one(c, "SELECT * FROM anchor_jobs WHERE credential=?", cid)
+        assert job["state"] == "failed" and job["tar"] is None
+        cred = cr.credential(c, cid)
+        assert cred["status"] == "draft" and cred["current"] == 0  # never reported as registered
+        public = one(c, "SELECT public_id FROM credentials WHERE id=?", cid)["public_id"]
+        refused(404, cr.verify, c, public)  # nothing to verify yet
 
 
 # ---------------------------------------------------------------- HTTP
@@ -279,9 +288,17 @@ def test_http_api(world):
     login(client, "citizen")
     wallet = client.get("/api/v1/wallet").json()
     mine = next(x for x in wallet if x["public_id"] == d["public_id"])
-    share = post(client, f"/api/v1/wallet/{mine['id']}/shares", {"fields": ["programme"], "purpose": "Apply", "recipient": "Kodra"})
+    with db.connect() as c:
+        kodra = world.inst(c, "KODRA")
+    share = post(client, f"/api/v1/wallet/{mine['id']}/shares", {"fields": ["programme"], "purpose": "Apply", "recipient_institution": kodra})
     assert share.status_code == 200
-    r = post(client, "/api/v1/verify", {"id": d["public_id"], "share": share.json()["token"]})
+    token = share.json()["token"]
+    # An anonymous visitor holding the token gets nothing: the share is bound to Kodra.
+    anon = TestClient(app.app)
+    assert post(anon, "/api/v1/verify", {"id": d["public_id"], "share": token}).status_code == 401
+    kodra_client = TestClient(app.app)
+    login(kodra_client, "kodra_hr")
+    r = post(kodra_client, "/api/v1/verify", {"id": d["public_id"], "share": token})
     assert r.json()["disclosed"]["programme"] == "BSc Computer Engineering"
     assert client.get(f"/api/v1/credentials/{mine['id']}").status_code == 403
     client.cookies.clear()

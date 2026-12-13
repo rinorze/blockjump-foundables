@@ -8,7 +8,7 @@ designated by law, which this script cannot do. Never runs in the pilot profile.
 import secrets
 from datetime import date, timedelta
 from pathlib import Path
-from core import credentials as cr, db, service as svc, models as m
+from core import settings, credentials as cr, db, service as svc, models as m
 from core.auth import password
 from core.db import connect, one
 
@@ -16,8 +16,8 @@ BOOTSTRAP = "Bootstrap designation for the fictional pilot. A real authority mus
 
 
 def national():
-    if db.ENV == "pilot":
-        raise RuntimeError("Fictional seed disabled in pilot")
+    if not settings.SEEDING_ALLOWED:
+        raise RuntimeError("Fictional seed disabled in " + db.ENV)
     db.migrate()
     with connect(True) as c:
         if one(c, "SELECT 1 FROM institutions"):
@@ -171,7 +171,7 @@ def national():
 
         # The holder shares the diploma; the employer records which version it relied on.
         token = cr.share(c, citizen, diploma, dict(fields=["holder_name", "programme", "level", "awarded"],
-                                                   purpose="Job application", recipient="Kodra Logistics", days=14))["token"]
+                                                   purpose="Job application", recipient_institution=employer, days=14))["token"]
         cr.rely(c, hr, dict(institution=employer, share_token=token, reference="HR-2026-118", purpose="Hiring decision"))
         # The university corrects the grade. The employer gets a review; nothing is cancelled.
         cr.change(c, u_issuer, diploma, dict(kind="amend", revision=rev(diploma), reason="Grade transcription error corrected",

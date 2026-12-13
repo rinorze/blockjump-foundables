@@ -16,20 +16,22 @@ from fastapi.exception_handlers import http_exception_handler
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from core import auth, models as m, service as svc, db as store
+from core import auth, models as m, service as svc, db as store, settings
 from core.db import one, many, need, connect
 import registry_client as reg
 
+settings.require()
 store.migrate()
 review = store.ENV == "review"
+hardened = store.ENV in settings.HARDENED
 origin = os.getenv("JL_PUBLIC_HOST", "")
 if review and not re.fullmatch(r"[a-z0-9-]+\.(?:trycloudflare|onrender)\.com", origin):
     raise RuntimeError("Review requires the exact HTTPS hostname")
 app = FastAPI(
-    openapi_url=None if review or store.ENV == "pilot" else "/openapi.json",
+    openapi_url=None if review or hardened or store.ENV == "pilot" else "/openapi.json",
     title="JetaLink Reconcile",
     version="3.0",
-    docs_url=None if store.ENV == "pilot" else "/docs",
+    docs_url=None if hardened or store.ENV == "pilot" else "/docs",
 )
 app.add_middleware(
     TrustedHostMiddleware,
@@ -139,11 +141,12 @@ def registry(request: Request):
 def login(request: Request, response: Response, data: m.Credentials):
     with connect(True) as db:
         try:
-            u = auth.login(db, request, response, data.handle, data.password)
+            u = auth.login(db, request, response, data.handle, data.password, data.code)
             need(not review or u["role"] != "admin", "credentials", 401)
         except HTTPException as error:
             if error.status_code == 401:
                 db.rollback()
+                auth.record_failure(db, request, data.handle)
                 db.execute(
                     "INSERT INTO security_log(stamp,event) VALUES(?,'denied')",
                     (store.now(),),
@@ -443,7 +446,7 @@ def public(data: m.PublicCheck, request: Request):
     """No database lookup and no subject attributes. Verify a blinded receipt."""
     auth.limit("public", request.client.host, 24)
     need(store.MODE == "live", "simulation", 409)
-    need(reg.ADDRESS.fullmatch(data.tar), "invalid", 422)
+    need(reg.valid_tar(data.tar), "invalid", 422)
     proof = svc.registry(
         reg.verify_payload,
         data.tar,
@@ -491,4 +494,14 @@ for path in json.loads(web_routes.read_text(encoding="utf-8")).values():
 from api_v1 import router as api_v1  # noqa: E402
 
 app.include_router(api_v1)
+
+
+@app.on_event("startup")
+def start_workers():
+    from core import anchoring
+
+    # Live Registry writes are performed by one background worker per process.
+    # Tests and simulation never start it.
+    if store.MODE == "live" and store.ENV != "test":
+        anchoring.start()
 app.mount("/", StaticFiles(directory="dist", html=True, check_dir=False), name="web")

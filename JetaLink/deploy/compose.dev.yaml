@@ -1,0 +1,46 @@
+# Developer stack: PostgreSQL 17 plus the application in the local profile (simulated Registry).
+# Never use this file for staging or production. No secrets: the database password is a throwaway
+# value for a container bound to loopback only.
+#   docker compose -f deploy/compose.dev.yaml up --build
+name: jl-dev
+services:
+  postgres:
+    image: postgres@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7  # postgres:17-bookworm
+    environment:
+      POSTGRES_USER: jetalink
+      POSTGRES_PASSWORD: ${JL_DEV_PG_PASSWORD:-dev-only-not-a-secret}
+      POSTGRES_DB: jetalink
+    ports:
+      - "127.0.0.1:${JL_DEV_PG_PORT:-55432}:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jetalink -d jetalink"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    stop_grace_period: 30s
+
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile.prod
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: local
+      REGISTRY_MODE: demo
+      DB_PATH: /var/lib/jetalink/dev.sqlite
+      JL_CHECKPOINT_DIR: /var/lib/jetalink/checkpoints
+      # Present for the PostgreSQL work; ignored by profiles that still use SQLite.
+      DATABASE_URL: postgresql://jetalink:${JL_DEV_PG_PASSWORD:-dev-only-not-a-secret}@postgres:5432/jetalink
+    ports:
+      - "127.0.0.1:${JL_DEV_APP_PORT:-8126}:8126"
+    volumes:
+      - app-data:/var/lib/jetalink
+    stop_grace_period: 30s
+
+volumes:
+  pg-data:
+  app-data:

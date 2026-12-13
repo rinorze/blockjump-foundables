@@ -48,6 +48,7 @@ import Issuance from "../national/Issuance";
 import CredentialDetail from "../national/CredentialDetail";
 import Authority from "../national/Authority";
 import Wallet from "../national/Wallet";
+import Security from "../national/Security";
 
 export const pages: RouteObject[] = [
   { path: paths.home, Component: Home, handle: { page: "home", pub: true } },
@@ -256,6 +257,11 @@ export const pages: RouteObject[] = [
     path: paths.wallet,
     Component: Wallet,
     handle: { page: "wallet", pub: false },
+  },
+  {
+    path: paths.security,
+    Component: Security,
+    handle: { page: "security", pub: false },
   },
   // Any other address shows a translated page instead of the router's developer screen.
   { path: "*", Component: NotFound, handle: { page: "notfound", pub: true } },

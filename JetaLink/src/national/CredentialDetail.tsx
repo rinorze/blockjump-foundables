@@ -65,6 +65,23 @@ type Detail = {
     drafted_by: number;
     stamp: string;
   };
+  anchoring: {
+    version: number;
+    state: string;
+    tar: string | null;
+    attempts: number;
+    last_error: string | null;
+    updated: string;
+    id?: number;
+  }[];
+  seals: {
+    version: number;
+    algorithm: string;
+    public_key: string;
+    status: string;
+    qualified: number;
+    provider: string;
+  }[];
   events: {
     id: number;
     kind: string;
@@ -97,6 +114,17 @@ export default function CredentialDetail() {
   const [data, setData] = useState<Record<string, unknown>>({});
   const [note, setNote] = useState("");
   const { act, busy, error } = useAct();
+  async function recover(version: number, action: "retry" | "cancel") {
+    const job = d?.anchoring.find((a) => a.version === version);
+    if (!job?.id) return;
+    const ok = await act(() =>
+      api("v1/anchoring/jobs/" + job.id + "/recover", {
+        action,
+        reason: "Requested by the institution administrator",
+      }),
+    );
+    if (ok) item.reload();
+  }
   const d = item.data;
   const roles = (me.data?.roles || [])
     .filter((r) => r.institution === d?.institution)
@@ -346,6 +374,47 @@ export default function CredentialDetail() {
             <section className="nl-card">
               <h2>{t("Verification", "Verifikimi")}</h2>
               <Layers v={check} fields={def.fields} />
+            </section>
+          )}
+          {d.anchoring.some(
+            (a) => a.state !== "verified" && a.state !== "simulated",
+          ) && (
+            <section className="nl-card">
+              <h2>{t("Registry registration", "Regjistrimi në Regjistër")}</h2>
+              <p className="nl-hint">
+                {t(
+                  "A change is shown as registered only after the Registry and the smart contract confirm it.",
+                  "Një ndryshim shfaqet i regjistruar vetëm pasi Regjistri dhe kontrata inteligjente ta konfirmojnë.",
+                )}
+              </p>
+              <ul className="nl-plain">
+                {d.anchoring
+                  .filter(
+                    (a) => a.state !== "verified" && a.state !== "simulated",
+                  )
+                  .map((a) => (
+                    <li key={a.version}>
+                      <span>
+                        <b>v{a.version}</b> <Chip s={a.state} />
+                        {a.last_error && <small>{a.last_error}</small>}
+                      </span>
+                      {roles.includes("inst_admin") &&
+                        [
+                          "failed",
+                          "recovery_required",
+                          "verification_pending",
+                        ].includes(a.state) && (
+                          <button
+                            className="outline"
+                            disabled={busy}
+                            onClick={() => recover(a.version, "retry")}
+                          >
+                            {t("Retry safely", "Provo përsëri sigurt")}
+                          </button>
+                        )}
+                    </li>
+                  ))}
+              </ul>
             </section>
           )}
           <section className="nl-card">

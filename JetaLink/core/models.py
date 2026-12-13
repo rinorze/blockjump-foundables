@@ -20,6 +20,7 @@ class Credentials(Form):
     model_config = ConfigDict(str_strip_whitespace=False, hide_input_in_errors=True)
     handle: Handle
     password: str = Field(min_length=1, max_length=128)
+    code: str | None = Field(default=None, min_length=6, max_length=20)
 
 
 class Person(Form):

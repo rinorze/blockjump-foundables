@@ -7,13 +7,21 @@ from datetime import datetime, timezone
 from pathlib import Path
 from fastapi import HTTPException
 
-MODE = os.environ.get("REGISTRY_MODE", "demo")
-ENV = os.environ.get("APP_ENV", "local")
-if MODE not in {"demo", "live"} or ENV not in {"local", "pilot", "test", "review"}:
-    raise RuntimeError("Invalid environment")
+from . import settings
+
+MODE, ENV = settings.MODE, settings.ENV
 PATH = os.getenv("DB_PATH", f"reconcile-{ENV}-{MODE}.sqlite")
-if ENV in ("pilot", "review") and MODE != "live":
-    raise RuntimeError("Pilot needs a live registry")
+if ENV in ("pilot", "review", "staging", "production") and MODE != "live":
+    raise RuntimeError(ENV + " needs a live registry")
+
+# PostgreSQL when DATABASE_URL is a postgres URL (mandatory in staging and production, see
+# settings.problems). Tests may flip USE_PG. SQLite stays the local and test default.
+USE_PG = os.getenv("DATABASE_URL", "").startswith(("postgresql://", "postgres://"))
+if USE_PG:
+    from . import pg
+    IntegrityError = pg.IntegrityError
+else:
+    IntegrityError = sqlite3.IntegrityError
 
 
 def now():
@@ -27,6 +35,13 @@ def need(ok, detail="forbidden", status=403):
 
 @contextmanager
 def connect(write=False):
+    """Yield a connection. SQLite: sqlite3 with dict rows. PostgreSQL: core.pg.Conn, same API."""
+    if USE_PG:
+        from . import pg
+
+        with pg.connect(PATH, write) as conn:
+            yield conn
+        return
     # FastAPI may run a dependency and its endpoint on different pool threads.
     # Each connection still serves one request at a time, so the check is relaxed.
     db = sqlite3.connect(PATH, timeout=45, check_same_thread=False)
@@ -48,7 +63,36 @@ def many(db, q, *params):
     return db.execute(q, params).fetchall()
 
 
+def set_actor(conn, uid):
+    """Bind the transaction to the authenticated user: row-level security keys on it (PostgreSQL).
+    A no-op on SQLite, where isolation is enforced only in application code."""
+    if USE_PG:
+        conn.set_actor(uid)
+
+
+def open_verification(conn, public_id):
+    """Public verification door (PostgreSQL): read access to this one credential for this
+    transaction. A no-op on SQLite. Call before core.credentials.verify()."""
+    if USE_PG:
+        conn.execute("SELECT open_verification(?) AS cid", (public_id,)).fetchone()
+
+
+def system():
+    """Context manager for background workers (anchoring, notification delivery) on PostgreSQL."""
+    from contextlib import nullcontext
+
+    if USE_PG:
+        from . import pg
+
+        return pg.system()
+    return nullcontext()
+
+
 def migrate():
+    if USE_PG:
+        from . import credentials, pg
+
+        return pg.migrate(PATH, ENV, MODE, credentials.load_catalog)
     if Path(PATH).resolve() == Path("foundables.sqlite").resolve():
         raise RuntimeError(
             "The original JetaLink database is read-only for this version"
@@ -60,6 +104,7 @@ def migrate():
             "004_documents.sql",
             "005_accounts.sql",
             "006_credentials.sql",
+            "007_hardening.sql",
         ]:
             db.executescript(
                 (Path("migrations") / script).read_text(encoding="utf-8-sig")
