@@ -109,7 +109,15 @@ export function Header({
 export function Footer() {
   const { t, w, live } = useApp();
   const columns = [
-    [t("Platform", "Platforma"), "product", "how", "verify", "developers"],
+    [
+      t("Platform", "Platforma"),
+      "product",
+      "how",
+      "verify",
+      "lookup",
+      "register",
+      "developers",
+    ],
     [
       t("For people & offices", "Për banorë dhe zyra"),
       "institutions",

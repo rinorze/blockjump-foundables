@@ -480,7 +480,11 @@ def web_page():
 # Use the same path list as React Router. Missing assets and API paths stay 404s.
 web_routes = Path(__file__).parent / "src" / "routes.json"
 for path in json.loads(web_routes.read_text(encoding="utf-8")).values():
-    route = path.replace(":id", "{id:int}").replace(":receipt", "{receipt}")
+    route = (
+        path.replace(":id", "{id:int}")
+        .replace(":receipt", "{receipt}")
+        .replace(":pid", "{pid}")
+    )
     app.add_api_route(route, web_page, methods=["GET", "HEAD"], include_in_schema=False)
 
 

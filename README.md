@@ -18,6 +18,10 @@ For the full multi-office exercise use the local setup below. The hosted app and
 
 [Current engineering checks](JetaLink/docs/Review-matrix.md) · [Hosted review and recovery](JetaLink/docs/Review-hosting.md) · [Reassessed case](JetaLink/review/online-resolved.png) · [Mobile verification](JetaLink/review/online-receipt.png)
 
+## National credential engine (branch feature/national-credentials)
+
+A general engine for any authorized credential type sits beside the case workflow. Institutions keep their own authority: registration gives no power to issue, and grants come only from a designated authority with evidence. It supports four-eyes approval, versioned amendments, suspension, revocation and expiry. Each version is registered under a TAR Profile, and verification reports integrity, issuer authority, validity, recognition and access as separate checks. Holders share chosen fields through expiring links. Receiving institutions record reliance and get a review when a credential changes. See [the platform document](JetaLink/docs/National-platform.md) and [the Kosovo legal register](JetaLink/docs/Legal-register.md). To load the fictional scenario after `seed.py`, run `.venv\Scripts\python.exe national_seed.py`.
+
 ## React pages and direct links
 
 The interface uses React 19, TypeScript and React Router. Each page has its own component under [src/pages](JetaLink/src/pages). [The route table](JetaLink/src/pages/index.ts) uses [the same paths](JetaLink/src/routes.json) as FastAPI so a refresh opens the requested page. Old bookmarks are converted once on arrival. Unknown assets and API routes still return 404.

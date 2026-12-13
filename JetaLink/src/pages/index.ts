@@ -40,6 +40,14 @@ import Administration from "./admin/Administration";
 import Documents from "./portal/Documents";
 import Portal from "./portal/Portal";
 import NotFound from "./public/NotFound";
+import PublicCredential, {
+  CredentialLookup,
+} from "../national/PublicCredential";
+import PublicInstitutions from "../national/PublicInstitutions";
+import Issuance from "../national/Issuance";
+import CredentialDetail from "../national/CredentialDetail";
+import Authority from "../national/Authority";
+import Wallet from "../national/Wallet";
 
 export const pages: RouteObject[] = [
   { path: paths.home, Component: Home, handle: { page: "home", pub: true } },
@@ -213,6 +221,41 @@ export const pages: RouteObject[] = [
     path: paths.portal,
     Component: Portal,
     handle: { page: "portal", pub: false },
+  },
+  {
+    path: paths.lookup,
+    Component: CredentialLookup,
+    handle: { page: "lookup", pub: true },
+  },
+  {
+    path: paths.credential,
+    Component: PublicCredential,
+    handle: { page: "credential", pub: true },
+  },
+  {
+    path: paths.register,
+    Component: PublicInstitutions,
+    handle: { page: "register", pub: true },
+  },
+  {
+    path: paths.issuance,
+    Component: Issuance,
+    handle: { page: "issuance", pub: false },
+  },
+  {
+    path: paths.issued,
+    Component: CredentialDetail,
+    handle: { page: "issued", pub: false },
+  },
+  {
+    path: paths.authority,
+    Component: Authority,
+    handle: { page: "authority", pub: false },
+  },
+  {
+    path: paths.wallet,
+    Component: Wallet,
+    handle: { page: "wallet", pub: false },
   },
   // Any other address shows a translated page instead of the router's developer screen.
   { path: "*", Component: NotFound, handle: { page: "notfound", pub: true } },

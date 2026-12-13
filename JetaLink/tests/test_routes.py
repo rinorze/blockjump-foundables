@@ -18,7 +18,11 @@ def test_react_routes(tmp_path, monkeypatch):
     Path("dist/index.html").write_text("<main>React</main>")
     client = TestClient(app)
     for pattern in paths.values():
-        path = pattern.replace(":id", "42").replace(":receipt", "e30")
+        path = (
+            pattern.replace(":id", "42")
+            .replace(":receipt", "e30")
+            .replace(":pid", "JLC-0123456789AB")
+        )
         response = client.get(path)
         assert response.status_code == 200, path
         assert response.text == "<main>React</main>"
