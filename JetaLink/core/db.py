@@ -27,7 +27,9 @@ def need(ok, detail="forbidden", status=403):
 
 @contextmanager
 def connect(write=False):
-    db = sqlite3.connect(PATH, timeout=45)
+    # FastAPI may run a dependency and its endpoint on different pool threads.
+    # Each connection still serves one request at a time, so the check is relaxed.
+    db = sqlite3.connect(PATH, timeout=45, check_same_thread=False)
     db.row_factory = lambda cur, row: dict(zip([x[0] for x in cur.description], row))
     db.execute("PRAGMA foreign_keys=ON")
     try:
@@ -57,11 +59,15 @@ def migrate():
             "003_delivery.sql",
             "004_documents.sql",
             "005_accounts.sql",
+            "006_credentials.sql",
         ]:
             db.executescript(
                 (Path("migrations") / script).read_text(encoding="utf-8-sig")
             )
         db.execute("BEGIN IMMEDIATE")
+        from . import credentials
+
+        credentials.load_catalog(db)
         tag = f"{ENV}-{MODE}"
         if not one(db, "SELECT * FROM config"):
             db.execute("INSERT INTO config VALUES(?)", (tag,))

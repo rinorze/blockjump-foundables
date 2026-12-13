@@ -6,6 +6,7 @@ export { paths };
 export function workspaceFor(role?: string) {
   if (!role) return "sign";
   if (role === "citizen") return "portal";
+  if (role === "institution") return "issuance";
   return role === "admin" ? "admin" : "dashboard";
 }
 

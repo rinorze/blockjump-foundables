@@ -54,7 +54,14 @@ import {
   UserRound,
   FileText,
 } from "lucide-react";
-import { ChevronDown, Globe2, ChartNoAxesCombined } from "lucide-react";
+import {
+  ChevronDown,
+  Globe2,
+  ChartNoAxesCombined,
+  BadgeCheck,
+  Landmark,
+  WalletCards,
+} from "lucide-react";
 
 function App() {
   type Lang = "en" | "sq" | "sr";
@@ -274,23 +281,36 @@ function App() {
       (["directory", "people"].includes(page) && !canCreate(d.user)) ||
       (["network", "registry", "insights"].includes(page) &&
         d.user.role === "citizen") ||
-      (["portal", "documents"].includes(page) && d.user.role !== "citizen"));
-  const links: Record<string, typeof Bell> = {
-    dashboard: LayoutDashboard,
-    cases: FolderOpen,
-    certificates: FileCheck2,
-    reviews: GitBranch,
-    ...(d?.user.role !== "citizen"
-      ? { network: Network, insights: ChartNoAxesCombined, registry: Database }
-      : { documents: FileText }),
-    alerts: Bell,
-    ...(d && canCreate(d.user) ? { people: Users } : {}),
-    ...(d?.user.role === "admin"
-      ? { team: Building2, audit: Shield }
-      : d?.user.manager
-        ? { team: Building2 }
-        : {}),
-  };
+      (["issuance", "issued", "authority"].includes(page) &&
+        d.user.role === "citizen") ||
+      (["portal", "documents", "wallet"].includes(page) &&
+        d.user.role !== "citizen"));
+  // Staff of institutions in the national register work only in the credential engine.
+  const links: Record<string, typeof Bell> =
+    d?.user.role === "institution"
+      ? { issuance: BadgeCheck, authority: Landmark }
+      : {
+          dashboard: LayoutDashboard,
+          cases: FolderOpen,
+          certificates: FileCheck2,
+          reviews: GitBranch,
+          ...(d?.user.role !== "citizen"
+            ? {
+                issuance: BadgeCheck,
+                authority: Landmark,
+                network: Network,
+                insights: ChartNoAxesCombined,
+                registry: Database,
+              }
+            : { wallet: WalletCards, documents: FileText }),
+          alerts: Bell,
+          ...(d && canCreate(d.user) ? { people: Users } : {}),
+          ...(d?.user.role === "admin"
+            ? { team: Building2, audit: Shield }
+            : d?.user.manager
+              ? { team: Building2 }
+              : {}),
+        };
   const selected =
     page === "office"
       ? "team"
@@ -300,11 +320,13 @@ function App() {
           ? "cases"
           : page === "impact"
             ? "reviews"
-            : ["entry", "compare"].includes(page)
-              ? "certificates"
-              : ["admin", "portal"].includes(page)
-                ? "dashboard"
-                : page;
+            : page === "issued"
+              ? "issuance"
+              : ["entry", "compare"].includes(page)
+                ? "certificates"
+                : ["admin", "portal"].includes(page)
+                  ? "dashboard"
+                  : page;
   return (
     <C.Provider
       value={{
@@ -377,7 +399,10 @@ function App() {
               <div>
                 <b>{d.user.organization}</b>
                 <small>
-                  {d.user.handle} · {w(d.user.role)}
+                  {d.user.handle} ·{" "}
+                  {d.user.role === "institution"
+                    ? t("Institution staff", "Stafi i institucionit")
+                    : w(d.user.role)}
                 </small>
               </div>
             </Link>
@@ -587,8 +612,45 @@ function App() {
   );
 }
 
+// Shown only if a page throws. It avoids the app context, which may be the cause.
+function Crash() {
+  const lang =
+    localStorage.lang === "en" || localStorage.lang === "sr"
+      ? localStorage.lang
+      : "sq";
+  const [title, body, home] = {
+    en: [
+      "Something went wrong",
+      "This page could not be displayed. Your data has not changed.",
+      "Back to the start page",
+    ],
+    sq: [
+      "Diçka shkoi keq",
+      "Kjo faqe nuk mund të shfaqej. Të dhënat tuaja nuk ndryshuan.",
+      "Kthehu në faqen kryesore",
+    ],
+    sr: [
+      "Nešto nije u redu",
+      "Ova stranica nije mogla da se prikaže. Vaši podaci nisu promenjeni.",
+      "Nazad na početnu stranicu",
+    ],
+  }[lang as "en" | "sq" | "sr"];
+  return (
+    <main className="library" role="alert" style={{ padding: "48px 24px" }}>
+      <div className="eyebrow">JetaLink</div>
+      <h1>{title}</h1>
+      <p>{body}</p>
+      <p>
+        <a href="/">{home}</a>
+      </p>
+    </main>
+  );
+}
+
 upgradeBookmark();
-const router = createBrowserRouter([{ Component: App, children: pages }]);
+const router = createBrowserRouter([
+  { Component: App, children: pages, ErrorBoundary: Crash },
+]);
 createRoot(document.getElementById("root")!).render(
   <RouterProvider router={router} />,
 );

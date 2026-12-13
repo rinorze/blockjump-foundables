@@ -101,6 +101,38 @@ def verify_payload(tar, version, body):
     )
 
 
+def anchor_body(live, body, version, prior=None):
+    """Register an exact JSON body as a TAR version. Success only after the
+    Registry answer, the recomputed checksum and the contract read all agree."""
+    if not live:
+        # Simulation: no Registry call is made and the id says so.
+        return {
+            "id": prior or "demo:" + secrets.token_hex(12),
+            "checksum": digest(body),
+            "simulated": True,
+        }
+    status()
+    if prior and read(prior)["version"] != version - 1:
+        raise RegistryError("Registry ahead of local state")
+    response = client.request(
+        "PUT" if prior else "POST",
+        TAR + ("/" + prior if prior else ""),
+        headers={"Content-Type": "application/json"},
+        content=rfc8785.dumps(body),
+    )
+    response.raise_for_status()
+    row = response.json()
+    if (
+        response.status_code != 201
+        or row["version"] != version
+        or (prior and row["id"] != prior)
+        or row["checksum"].lower() != digest(body)
+        or not verify_payload(row["id"], version, body)["ok"]
+    ):
+        raise RegistryError("Unconfirmed anchor")
+    return row
+
+
 def anchor(live, record, prior=None):
     version = record["version"]
     body = payload(record)

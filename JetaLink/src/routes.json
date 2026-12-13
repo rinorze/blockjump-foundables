@@ -38,5 +38,12 @@
   "audit": "/admin/audit",
   "admin": "/admin",
   "documents": "/portal/documents",
-  "portal": "/portal"
+  "portal": "/portal",
+  "lookup": "/verify/credential",
+  "credential": "/verify/credential/:pid",
+  "issuance": "/dashboard/issuance",
+  "issued": "/dashboard/issuance/:id",
+  "authority": "/dashboard/authority",
+  "wallet": "/portal/wallet",
+  "register": "/institutions"
 }
