@@ -1,0 +1,61 @@
+1
+00:00:00,250 --> 00:00:02,919
+Drita’s certificate says
+she visited the office.
+
+2
+00:00:03,400 --> 00:00:05,597
+But the officer visited her at home.
+
+3
+00:00:06,450 --> 00:00:10,441
+Two offices already used that
+certificate. Who needs to act?
+
+4
+00:00:11,300 --> 00:00:15,270
+In JetaLink, the issuer registers
+proof of life through Compellio.
+
+5
+00:00:16,400 --> 00:00:19,343
+Only a digital fingerprint
+goes on the test chain.
+
+6
+00:00:20,600 --> 00:00:25,826
+An independent reviewer checks the copy
+against the registry and the smart contract.
+
+7
+00:00:26,500 --> 00:00:28,913
+Change one character, and the check fails.
+
+8
+00:00:30,200 --> 00:00:34,745
+The issuer corrects the visit location.
+Both versions stay on record.
+
+9
+00:00:35,450 --> 00:00:40,194
+Follow these two lines. Each leads
+to a decision based on the original.
+
+10
+00:00:41,450 --> 00:00:45,673
+The third decision used a different
+certificate. It stays untouched.
+
+11
+00:00:46,300 --> 00:00:51,761
+Family Services revises its finding.
+Pension Services accepts the correction.
+
+12
+00:00:52,100 --> 00:00:56,283
+Drita can see both answers, without
+another trip to the office.
+
+13
+00:00:57,450 --> 00:00:58,410
+JetaLink.

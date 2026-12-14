@@ -1,0 +1,62 @@
+1
+00:00:00,250 --> 00:00:02,919
+U potvrdi piše da je Drita
+došla u kancelariju.
+
+2
+00:00:03,400 --> 00:00:05,597
+Ali službenik ju je posetio kod kuće.
+
+3
+00:00:06,450 --> 00:00:10,441
+Dve službe su već koristile tu potvrdu.
+Ko sada treba da reaguje?
+
+4
+00:00:11,300 --> 00:00:15,270
+U sistemu JetaLink izdavalac registruje
+potvrdu o životu putem servisa Compellio.
+
+5
+00:00:16,400 --> 00:00:19,343
+Na testnom lancu čuva se
+samo digitalni otisak.
+
+6
+00:00:20,600 --> 00:00:25,826
+Nezavisni kontrolor upoređuje kopiju
+sa registrom i pametnim ugovorom.
+
+7
+00:00:26,500 --> 00:00:28,913
+Promenite jedan znak i
+provera neće uspeti.
+
+8
+00:00:30,200 --> 00:00:34,745
+Izdavalac ispravlja mesto posete.
+Obe verzije ostaju u evidenciji.
+
+9
+00:00:35,450 --> 00:00:40,194
+Pratite ove dve linije. Svaka vodi do
+odluke zasnovane na prvoj verziji.
+
+10
+00:00:41,450 --> 00:00:45,673
+Treća odluka se zasniva na drugoj potvrdi.
+Ona ostaje nepromenjena.
+
+11
+00:00:46,300 --> 00:00:51,761
+Porodična služba menja svoju procenu.
+Penzijska služba prihvata ispravku.
+
+12
+00:00:52,100 --> 00:00:56,283
+Drita vidi oba odgovora bez
+ponovnog odlaska u kancelariju.
+
+13
+00:00:57,450 --> 00:00:58,410
+JetaLink.

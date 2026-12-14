@@ -4,7 +4,9 @@ Foundables · BlockJump Kosovo · Challenge 1, Certifications
 
 When a public office corrects a certificate, which decisions depended on the old version? JetaLink records that dependency, asks each affected office for a receipt and a new determination, and lets the resident follow the result. The first use case is conflicting proof of life in a pension file. All people, institutional accounts and administrative determinations are fictional.
 
-[Open the hosted pilot](https://jetalink-foundables.onrender.com/) · [Check a receipt without an account](https://jetalink-foundables.onrender.com/verify) · [Watch the 110-second demo](https://jetalink-review.onrender.com/FLw1j_gnW9K76Cc6V9KebeBr/JetaLink.mp4)
+[Open the hosted pilot](https://jetalink-foundables.onrender.com/) · [Check a receipt without an account](https://jetalink-foundables.onrender.com/verify) · **[Watch the 60-second demo](https://jetalink-review.onrender.com/AMswyfiYZfi86BFp6xkvCms-/JetaLink-60.mp4)**
+
+[Download the MP4](demo/JetaLink-60.mp4?raw=true) · [English captions](demo/JetaLink-60.srt) · [Albanian captions](demo/JetaLink-60.sq.srt) · [Serbian captions](demo/JetaLink-60.sr.srt) · [Original demo (1:50)](https://jetalink-review.onrender.com/FLw1j_gnW9K76Cc6V9KebeBr/JetaLink.mp4)
 
 ## First minute for evaluators
 
